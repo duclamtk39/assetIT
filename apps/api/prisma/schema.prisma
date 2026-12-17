@@ -1356,6 +1356,7 @@ model RiskControl {
   updatedAt     DateTime          @updatedAt
 
   @@index([riskId, status])
+  @@index([controlCode])
   @@map("risk_controls")
 }
 
@@ -1653,10 +1654,36 @@ model RenewalNotificationDelivery {
 // ---------------------------------------------------------------------------
 // ISO/IEC 27001:2022 compliance
 //
-// The Annex A control catalogue itself is fixed reference data and lives in code
-// (src/modules/compliance/annex-a.ts); only per-organization decisions are stored here, keyed by the
-// control code. Files are held on the documents volume and referenced by storagePath.
+// The organization manages its catalogue in the database. Issued SoA versions and
+// non-draft documents retain metadata snapshots; links keep their immutable code.
+// Files are held on the documents volume and referenced by storagePath.
 // ---------------------------------------------------------------------------
+
+enum ComplianceControlTheme {
+  ORGANIZATIONAL
+  PEOPLE
+  PHYSICAL
+  TECHNOLOGICAL
+}
+
+model ComplianceControl {
+  id                  String                      @id @default(uuid()) @db.Uuid
+  code                String                      @unique @db.VarChar(80)
+  theme               ComplianceControlTheme
+  title               String                      @db.VarChar(250)
+  titleVi             String                      @db.VarChar(250)
+  sortOrder           Int
+  revision            Int                         @default(1)
+  evidenceModuleKey   String?                     @db.VarChar(40)
+  evidenceDescription String?                     @db.VarChar(1000)
+  soaEntries          SoaEntry[]
+  documents           ComplianceDocumentControl[]
+  createdAt           DateTime                    @default(now())
+  updatedAt           DateTime                    @updatedAt
+
+  @@index([theme, sortOrder])
+  @@map("compliance_controls")
+}
 
 enum SoaStatus {
   DRAFT
@@ -1695,20 +1722,21 @@ enum ComplianceDocumentStatus {
 /// ISO/IEC 27001:2022 §6.1.3(d) — the Statement of Applicability, kept as whole versions so an
 /// earlier issue stays readable exactly as it was presented to the auditor.
 model SoaVersion {
-  id         String     @id @default(uuid()) @db.Uuid
-  version    String     @unique @db.VarChar(20)
-  status     SoaStatus  @default(DRAFT)
-  scope      String
-  note       String?
-  issuedAt   DateTime?  @db.Date
-  approvedBy String?    @db.Uuid
-  approvedAt DateTime?
-  createdBy  String     @db.Uuid
-  approver   User?      @relation("SoaApprover", fields: [approvedBy], references: [id], onDelete: Restrict)
-  creator    User       @relation("SoaCreator", fields: [createdBy], references: [id], onDelete: Restrict)
-  entries    SoaEntry[]
-  createdAt  DateTime   @default(now())
-  updatedAt  DateTime   @updatedAt
+  id                String     @id @default(uuid()) @db.Uuid
+  version           String     @unique @db.VarChar(20)
+  status            SoaStatus  @default(DRAFT)
+  scope             String
+  note              String?
+  issuedAt          DateTime?  @db.Date
+  approvedBy        String?    @db.Uuid
+  approvedAt        DateTime?
+  createdBy         String     @db.Uuid
+  approver          User?      @relation("SoaApprover", fields: [approvedBy], references: [id], onDelete: Restrict)
+  creator           User       @relation("SoaCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  entries           SoaEntry[]
+  catalogueSnapshot Json?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
 
   @@index([status])
   @@map("soa_versions")
@@ -1717,8 +1745,9 @@ model SoaVersion {
 model SoaEntry {
   id                 String                @id @default(uuid()) @db.Uuid
   soaVersionId       String                @db.Uuid
-  /// Annex A code such as "A.5.11"; validated against the catalogue in code.
-  controlCode        String                @db.VarChar(12)
+  /// Immutable organization catalogue code, such as "A.5.11".
+  controlCode        String                @db.VarChar(80)
+  control            ComplianceControl     @relation(fields: [controlCode], references: [code], onDelete: Restrict, onUpdate: Restrict)
   decision           SoaDecision           @default(APPLICABLE)
   /// §6.1.3(d) requires the reason for including or excluding each control.
   justification      String
@@ -1735,34 +1764,37 @@ model SoaEntry {
 
 /// ISO/IEC 27001:2022 §7.5 — documented information under version control.
 model ComplianceDocument {
-  id            String                      @id @default(uuid()) @db.Uuid
-  documentCode  String                      @unique @db.VarChar(60)
-  title         String                      @db.VarChar(250)
-  type          ComplianceDocumentType
-  status        ComplianceDocumentStatus    @default(DRAFT)
-  version       String                      @db.VarChar(20)
-  summary       String?
-  ownerId       String                      @db.Uuid
-  departmentId  String?                     @db.Uuid
-  issuedAt      DateTime?                   @db.Date
-  effectiveFrom DateTime?                   @db.Date
-  nextReviewAt  DateTime?                   @db.Date
-  approvedBy    String?                     @db.Uuid
-  approvedAt    DateTime?
-  withdrawnAt   DateTime?
+  id                String                      @id @default(uuid()) @db.Uuid
+  documentCode      String                      @unique @db.VarChar(60)
+  title             String                      @db.VarChar(250)
+  type              ComplianceDocumentType
+  status            ComplianceDocumentStatus    @default(DRAFT)
+  version           String                      @db.VarChar(20)
+  summary           String?
+  ownerId           String                      @db.Uuid
+  departmentId      String?                     @db.Uuid
+  issuedAt          DateTime?                   @db.Date
+  effectiveFrom     DateTime?                   @db.Date
+  nextReviewAt      DateTime?                   @db.Date
+  approvedBy        String?                     @db.Uuid
+  approvedAt        DateTime?
+  withdrawnAt       DateTime?
   /// Previous issue this one replaces, so the version chain stays walkable.
-  supersedesId  String?                     @unique @db.Uuid
-  createdBy     String                      @db.Uuid
-  owner         User                        @relation("ComplianceDocumentOwner", fields: [ownerId], references: [id], onDelete: Restrict)
-  approver      User?                       @relation("ComplianceDocumentApprover", fields: [approvedBy], references: [id], onDelete: Restrict)
-  creator       User                        @relation("ComplianceDocumentCreator", fields: [createdBy], references: [id], onDelete: Restrict)
-  department    Department?                 @relation("ComplianceDocumentDepartment", fields: [departmentId], references: [id], onDelete: Restrict)
-  supersedes    ComplianceDocument?         @relation("DocumentVersionChain", fields: [supersedesId], references: [id], onDelete: Restrict)
-  supersededBy  ComplianceDocument?         @relation("DocumentVersionChain")
-  files         ComplianceDocumentFile[]
-  controls      ComplianceDocumentControl[]
-  createdAt     DateTime                    @default(now())
-  updatedAt     DateTime                    @updatedAt
+  supersedesId      String?                     @unique @db.Uuid
+  createdBy         String                      @db.Uuid
+  owner             User                        @relation("ComplianceDocumentOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  approver          User?                       @relation("ComplianceDocumentApprover", fields: [approvedBy], references: [id], onDelete: Restrict)
+  creator           User                        @relation("ComplianceDocumentCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  department        Department?                 @relation("ComplianceDocumentDepartment", fields: [departmentId], references: [id], onDelete: Restrict)
+  supersedes        ComplianceDocument?         @relation("DocumentVersionChain", fields: [supersedesId], references: [id], onDelete: Restrict)
+  supersededBy      ComplianceDocument?         @relation("DocumentVersionChain")
+  files             ComplianceDocumentFile[]
+  controls          ComplianceDocumentControl[]
+  /// Version of the linked control set, independent of metadata and files.
+  controlLinksRevision Int                      @default(1)
+  catalogueSnapshot Json?
+  createdAt         DateTime                    @default(now())
+  updatedAt         DateTime                    @updatedAt
 
   @@index([status, nextReviewAt])
   @@index([type, status])
@@ -1790,7 +1822,8 @@ model ComplianceDocumentFile {
 /// Which Annex A controls a document is evidence for, so a control can show what proves it.
 model ComplianceDocumentControl {
   documentId  String             @db.Uuid
-  controlCode String             @db.VarChar(12)
+  controlCode String             @db.VarChar(80)
+  control     ComplianceControl  @relation(fields: [controlCode], references: [code], onDelete: Restrict, onUpdate: Restrict)
   document    ComplianceDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
   createdAt   DateTime           @default(now())
 

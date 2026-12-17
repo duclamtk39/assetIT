@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common'
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common'
 import { ApiTags } from '@nestjs/swagger'
 import type { Request } from 'express'
 import {
@@ -9,6 +9,8 @@ import {
   ListRiskAssessmentsQuery,
   ListRisksQuery,
   ReviewRiskDto,
+  UpdateRiskAssessmentDto,
+  UpdateRiskControlDto,
   UpdateRiskItemDto,
   UpdateRiskTreatmentDto,
 } from './risks.dto'
@@ -42,6 +44,22 @@ export class RisksController {
     @Req() req: AuthRequest,
   ) {
     return this.risks.updateRisk(id, body, req.authUser)
+  }
+  @Delete('risks/:id') deleteRisk(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest) {
+    return this.risks.deleteRisk(id, req.authUser)
+  }
+  @Patch('controls/:id') updateControl(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: UpdateRiskControlDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.risks.updateControl(id, body, req.authUser)
+  }
+  @Delete('controls/:id') deleteControl(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest) {
+    return this.risks.deleteControl(id, req.authUser)
+  }
+  @Delete('treatments/:id') deleteTreatment(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest) {
+    return this.risks.deleteTreatment(id, req.authUser)
   }
   @Post('risks/:id/controls') addControl(
     @Param('id', ParseUUIDPipe) id: string,
@@ -80,6 +98,16 @@ export class RisksController {
   }
   @Get(':id') get(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest) {
     return this.risks.getAssessment(id, req.authUser)
+  }
+  @Patch(':id') updateAssessment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: UpdateRiskAssessmentDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.risks.updateAssessment(id, body, req.authUser)
+  }
+  @Delete(':id') deleteAssessment(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest) {
+    return this.risks.deleteAssessment(id, req.authUser)
   }
   @Post(':id/risks') createRisk(
     @Param('id', ParseUUIDPipe) id: string,

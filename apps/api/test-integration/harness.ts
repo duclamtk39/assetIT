@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
+import { annexControls, evidenceSources } from '../src/modules/compliance/annex-a'
 
 // Reference data that the migrations install and the services look up by code.
 // Everything else is recreated per run so each test starts from a known state.
@@ -23,6 +24,16 @@ export async function resetBusinessData() {
   if (!targets.length) throw new Error('No application tables found; run the migrations first.')
   const list = targets.map(name => `"public"."${name}"`).join(', ')
   await db.$executeRawUnsafe(`TRUNCATE TABLE ${list} RESTART IDENTITY CASCADE`)
+  // The runtime catalogue is mutable: reset it rather than preserving changes
+  // made by a prior integration test. This bootstrap is test-only.
+  await db.complianceControl.createMany({
+    data: annexControls.map((control, sortOrder) => ({
+      ...control,
+      sortOrder,
+      evidenceModuleKey: evidenceSources[control.code]?.route.slice(1) ?? null,
+      evidenceDescription: evidenceSources[control.code]?.description ?? null,
+    })),
+  })
 }
 
 export type Fixtures = Awaited<ReturnType<typeof createFixtures>>

@@ -102,8 +102,8 @@ import type {
   TransactionType,
 } from './types'
 import { useAppRoute } from './hooks/useAppRoute'
-import { pageForPath } from './routing/routes'
 import { navSections } from './routing/navigation'
+import { canAccessCompliance } from './routing/access'
 import {
   assetSpecs,
   dayLabel,
@@ -130,6 +130,7 @@ import { IncidentManagement } from './features/incidents/IncidentManagement'
 import { RenewalManagement } from './features/renewals/RenewalManagement'
 import { RiskManagement } from './features/risks/RiskManagement'
 import { ControlLibrary } from './features/compliance/ControlLibrary'
+import { setComplianceDemoActor } from './features/compliance/compliance-api'
 import { DocumentLibrary } from './features/compliance/DocumentLibrary'
 import { DisposalManagement } from './features/disposals/DisposalManagement'
 import { InventoryManagement } from './features/inventory/InventoryManagement'
@@ -1355,14 +1356,15 @@ function Sidebar({
         <nav>
           {navSections.map(section => {
             const itOnly = ['License & Gia hạn', 'Bảo trì & Sự cố', 'Thanh lý & Hủy bỏ', 'Đánh giá rủi ro CNTT']
-            // The ISMS records stay with the administrator while the module is still being built, so
-            // they are not offered to anyone else rather than being offered and then refused.
-            const adminOnly = ['Khung tiêu chuẩn & SoA', 'Hệ thống tài liệu']
+            const complianceOnly = ['Khung tiêu chuẩn & SoA', 'Hệ thống tài liệu']
             const permitted = section.items.filter(item => {
-              if (adminOnly.includes(item.label)) return user.role === 'Admin'
+              if (complianceOnly.includes(item.label)) return canAccessCompliance(user)
               return !itOnly.includes(item.label) || ['Admin', 'IT'].includes(user.role)
             })
-            const items = user.role === 'HCNS' ? permitted.filter(item => hcnsAllowed.includes(item.label)) : permitted
+            const items =
+              user.role === 'HCNS'
+                ? permitted.filter(item => hcnsAllowed.includes(item.label) || complianceOnly.includes(item.label))
+                : permitted
             return items.length ? (
               <div className="nav-section" key={section.title}>
                 <p className="nav-title">{uiLabel(section.title, language)}</p>
@@ -8136,7 +8138,7 @@ function HandoverModal({
 }
 
 export default function App() {
-  const { page, setPage } = useAppRoute()
+  const { page, setPage, goRoute } = useAppRoute()
   const [currentUser, setCurrentUser] = useState<AppUser | undefined>(() => {
     if (!env.demoMode) return undefined
     const username = localStorage.getItem('assetflow-session')
@@ -8149,6 +8151,7 @@ export default function App() {
       return { ...user, mustChangePassword: true }
     }
   })
+  setComplianceDemoActor(currentUser ?? null)
   const [authReady, setAuthReady] = useState(env.demoMode)
   const [identityReady, setIdentityReady] = useState(env.demoMode)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -9025,11 +9028,11 @@ export default function App() {
     content = <DisposalManagement demoMode={env.demoMode} role={currentUser.role} />
   else if (page === 'Đánh giá rủi ro CNTT' && ['Admin', 'IT'].includes(currentUser.role))
     content = <RiskManagement assets={scopedAssets} demoMode={env.demoMode} currentUserName={currentUser.name} />
-  // The API is the authority on who may read ISMS records; the sidebar only avoids offering a screen
-  // that would answer 403 to everyone below IT.
-  else if (page === 'Khung tiêu chuẩn & SoA' && isAdmin)
-    content = <ControlLibrary goRoute={route => setPage(pageForPath(route))} />
-  else if (page === 'Hệ thống tài liệu' && isAdmin) content = <DocumentLibrary />
+  // The API verifies permissions again for every ISMS record and mutation.
+  else if (page === 'Khung tiêu chuẩn & SoA' && canAccessCompliance(currentUser))
+    content = <ControlLibrary goRoute={goRoute} role={currentUser.role} />
+  else if (page === 'Hệ thống tài liệu' && canAccessCompliance(currentUser))
+    content = <DocumentLibrary role={currentUser.role} />
   else if (page === 'Cấu hình hệ thống' && ['Admin', 'IT'].includes(currentUser.role))
     content = (
       <AdminSettings

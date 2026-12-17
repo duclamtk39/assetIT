@@ -7,5 +7,6 @@ export function useAppRoute() {
   return {
     page: pageForPath(location.pathname),
     setPage: (page: string) => navigate(pathForPage(page)),
+    goRoute: (route: string) => navigate(route),
   }
 }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { BadRequestException } from '@nestjs/common'
 import { DirectoryCryptoService } from '../src/modules/directory/directory-crypto.service'
 import { DirectoryService } from '../src/modules/directory/directory.service'
 
@@ -36,6 +37,38 @@ test('LDAP configuration blocks clear-text bind by default', () => {
       }),
     /mã hóa bị chặn/,
   )
+})
+
+test('LDAP test reports AD errors containing NUL without a PostgreSQL encoding failure', async () => {
+  const config = { id: 'ldap-config', provider: 'LDAP', secretEncrypted: 'encrypted' }
+  let lastTestMessage = ''
+  let lastTestOk: boolean | undefined
+  const db = {
+    directoryConfiguration: {
+      findUnique: async () => config,
+      update: async ({ data }: { data: { lastTestMessage: string; lastTestOk: boolean } }) => {
+        if (data.lastTestMessage.includes('\0')) throw new Error('invalid byte sequence for encoding "UTF8": 0x00')
+        lastTestMessage = data.lastTestMessage
+        lastTestOk = data.lastTestOk
+        return config
+      },
+    },
+  }
+  const service = new DirectoryService(db as never, { decrypt: () => 'bind-secret' } as never)
+  const ldap = service as unknown as { withLdap: () => Promise<never> }
+  ldap.withLdap = async () => {
+    throw new Error('00000000: LdapErr: Error initializing SSL/TLS, data 0\0 bind-secret Code: 0x34')
+  }
+
+  await assert.rejects(service.test('LDAP'), error => {
+    assert.ok(error instanceof BadRequestException)
+    assert.match(error.message, /Error initializing SSL\/TLS/)
+    assert.doesNotMatch(error.message, /bind-secret|\0/)
+    return true
+  })
+  assert.equal(lastTestOk, false)
+  assert.match(lastTestMessage, /Error initializing SSL\/TLS/)
+  assert.doesNotMatch(lastTestMessage, /bind-secret|\0/)
 })
 
 test('Microsoft Graph adapter reads users and mapped group membership', async () => {

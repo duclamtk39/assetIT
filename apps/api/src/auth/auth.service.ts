@@ -99,6 +99,7 @@ export class AuthService implements OnModuleInit {
     role: string
     mustChangePassword: boolean
     departmentId: string | null
+    complianceAccess?: boolean
   }) {
     const role = user.role === 'ADMIN' ? 'Admin' : user.role === 'HCNS' ? 'HCNS' : 'IT'
     return {
@@ -109,6 +110,7 @@ export class AuthService implements OnModuleInit {
       role,
       departmentScope: user.role === 'ADMIN' ? ['*'] : user.departmentId ? [user.departmentId] : [],
       mustChangePassword: user.mustChangePassword,
+      complianceAccess: user.complianceAccess === true,
     }
   }
   async login(rawUsername: string, password: string, context: RequestContext = {}) {

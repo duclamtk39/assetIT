@@ -193,7 +193,7 @@ export class DirectoryService implements OnModuleInit, OnModuleDestroy {
   private safeError(error: unknown, secret?: string) {
     let message = error instanceof Error ? error.message : 'Lỗi kết nối không xác định'
     if (secret) message = message.split(secret).join('[REDACTED]')
-    return message.slice(0, 1000)
+    return message.replace(/\0/g, '').slice(0, 1000)
   }
 
   async test(providerValue: string) {

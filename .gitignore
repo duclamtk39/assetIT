@@ -34,3 +34,13 @@ backups/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Host-specific deployment notes and artifacts
+*.local
+*.local.md
+.vbsec-tmp/
+vbsec-reports/
+docs/reports/
+docs/superpowers/
+infra/windows/
+infra/docker/production/compose.override.yaml

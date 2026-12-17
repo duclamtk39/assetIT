@@ -39,7 +39,17 @@ function startContainer() {
 
 async function waitForDatabase() {
   for (let attempt = 0; attempt < 60; attempt++) {
-    const probe = runQuiet('docker', ['exec', CONTAINER, 'pg_isready', '-U', 'assetflow', '-d', 'assetflow'])
+    const probe = runQuiet('docker', [
+      'exec',
+      CONTAINER,
+      'pg_isready',
+      '-h',
+      '127.0.0.1',
+      '-U',
+      'assetflow',
+      '-d',
+      'assetflow',
+    ])
     if (probe.status === 0) return
     await new Promise(resolve => setTimeout(resolve, 500))
   }

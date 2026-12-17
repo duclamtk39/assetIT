@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   BarChart3,
-  Check,
   ChevronRight,
   ClipboardCheck,
   FileCheck2,
@@ -16,165 +15,39 @@ import {
 import type { Asset } from '../../types'
 import { api, ApiError } from '../../services/api-client'
 
-type Level = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
-type RiskStatus = 'IDENTIFIED' | 'ASSESSED' | 'TREATMENT_PLANNED' | 'TREATING' | 'MONITORING' | 'ACCEPTED' | 'CLOSED'
-type AssessmentStatus = 'DRAFT' | 'IN_REVIEW' | 'APPROVED' | 'TREATMENT' | 'MONITORING' | 'CLOSED' | 'CANCELLED'
-type TreatmentStrategy = 'AVOID' | 'MITIGATE' | 'TRANSFER' | 'ACCEPT'
-interface Lookup {
-  id: string
-  name?: string
-  fullName?: string
-  email?: string
-  role?: string
-  department?: { id: string; name: string }
-}
-interface Assessment {
-  id: string
-  assessmentNo: string
-  title: string
-  scope: string
-  methodology: string
-  status: AssessmentStatus
-  startDate: string
-  targetDate?: string
-  nextReviewAt?: string
-  owner: Lookup
-  approver?: Lookup
-  department?: Lookup
-  _count?: { risks: number }
-}
-interface Control {
-  id: string
-  controlCode?: string
-  title: string
-  framework?: string
-  status: string
-  effectiveness?: number
-  evidence?: string
-}
-interface Treatment {
-  id: string
-  title: string
-  description?: string
-  status: string
-  progress: number
-  dueDate: string
-  outcome?: string
-  assignee: Lookup
-}
-interface Risk {
-  id: string
-  riskNo: string
-  title: string
-  category: string
-  scenario: string
-  threat: string
-  vulnerability: string
-  existingControls?: string
-  status: RiskStatus
-  likelihood: number
-  impact: number
-  inherentScore: number
-  inherentLevel: Level
-  residualLikelihood?: number
-  residualImpact?: number
-  residualScore?: number
-  residualLevel?: Level
-  treatmentStrategy: TreatmentStrategy
-  acceptanceRationale?: string
-  dueDate?: string
-  nextReviewAt?: string
-  owner: Lookup
-  department?: Lookup
-  assessment: Assessment
-  assets: Array<{ asset: { id: string; assetTag: string; name: string; serialNumber?: string } }>
-  incidents: Array<{ incident: { id: string; incidentNo: string; title: string; status: string } }>
-  controls: Control[]
-  treatments: Treatment[]
-}
-interface MatrixCell {
-  impact: number
-  likelihood: number
-  count: number
-}
-interface Summary {
-  totalOpen: number
-  critical: number
-  high: number
-  overdue: number
-  reviewDue: number
-  treatments: number
-  byCategory: Array<{ label: string; count: number }>
-  byLevel: Array<{ label: string; count: number }>
-  byStatus: Array<{ label: string; count: number }>
-  residualMissing: number
-  matrix: MatrixCell[]
-  residualMatrix: MatrixCell[]
-}
+import type {
+  Assessment,
+  Control,
+  Criteria,
+  Level,
+  LinkOption,
+  Lookup,
+  MatrixCell,
+  Risk,
+  RiskStatus,
+  Summary,
+  Treatment,
+} from './risk-types'
+import {
+  AssessmentDetail,
+  ControlModal,
+  DeleteDialog,
+  RecordActions,
+  TreatmentModal,
+  type DeleteTarget,
+} from './risk-record-dialogs'
+import {
+  decorateDemoAssessment,
+  decorateDemoRisk,
+  demoRiskStatusAfterTreatments,
+  mergeDemoTreatment,
+} from './risk-demo'
 
-/**
- * The documented risk criteria of ISO/IEC 27001:2022 §6.1.2(a). The server owns them and this screen
- * renders whatever it is told, so the scale definitions, the matrix and the acceptance rules cannot
- * drift away from the levels the API actually stores.
- */
-interface ScaleLevel {
-  value: number
-  label: string
-  definition: string
-}
-interface ImpactLevel extends ScaleLevel {
-  dimensions: Record<string, string>
-}
-interface AcceptanceRule {
-  level: Level
-  label: string
-  treatmentRequired: boolean
-  acceptable: boolean
-  approver: string
-  reviewMonths: number
-  rule: string
-}
-interface ProcessStep {
-  key: string
-  name: string
-  clause: string
-  summary: string
-}
-interface Criteria {
-  methodology: string
-  likelihoodScale: ScaleLevel[]
-  impactScale: ImpactLevel[]
-  impactDimensions: string[]
-  matrix: Array<{ impact: number; likelihood: number; level: Level }>
-  acceptanceCriteria: AcceptanceRule[]
-  processSteps: ProcessStep[]
-}
+import { assessmentLabels, cellLevel, date, levelLabels, statusLabels, strategyLabels } from './risk-display'
+import { AssessmentModal, RiskModal } from './risk-modals'
+import { RiskDetail } from './risk-detail'
+import { riskDemoStore } from './risk-demo-store'
 
-const levelLabels: Record<Level, string> = { LOW: 'Thấp', MEDIUM: 'Trung bình', HIGH: 'Cao', CRITICAL: 'Nghiêm trọng' }
-const statusLabels: Record<RiskStatus, string> = {
-  IDENTIFIED: 'Đã nhận diện',
-  ASSESSED: 'Đã đánh giá',
-  TREATMENT_PLANNED: 'Đã lập kế hoạch',
-  TREATING: 'Đang xử lý',
-  MONITORING: 'Đang theo dõi',
-  ACCEPTED: 'Đã chấp nhận',
-  CLOSED: 'Đã đóng',
-}
-const assessmentLabels: Record<AssessmentStatus, string> = {
-  DRAFT: 'Bản nháp',
-  IN_REVIEW: 'Chờ phê duyệt',
-  APPROVED: 'Đã phê duyệt',
-  TREATMENT: 'Đang xử lý',
-  MONITORING: 'Đang theo dõi',
-  CLOSED: 'Đã đóng',
-  CANCELLED: 'Đã hủy',
-}
-const strategyLabels: Record<TreatmentStrategy, string> = {
-  AVOID: 'Tránh',
-  MITIGATE: 'Giảm thiểu',
-  TRANSFER: 'Chuyển giao',
-  ACCEPT: 'Chấp nhận',
-}
 const emptyMatrix = (): MatrixCell[] =>
   Array.from({ length: 25 }, (_, i) => ({ impact: 5 - Math.floor(i / 5), likelihood: (i % 5) + 1, count: 0 }))
 const emptySummary: Summary = {
@@ -193,11 +66,6 @@ const emptySummary: Summary = {
 }
 const apiMessage = (error: unknown) =>
   error instanceof ApiError ? error.message : 'Không thể kết nối dịch vụ đánh giá rủi ro.'
-const date = (value?: string) => (value ? new Date(value).toLocaleDateString('vi-VN') : '—')
-/** Reads the level out of the served criteria. The client never decides a threshold of its own. */
-const cellLevel = (criteria: Criteria | undefined, likelihood: number, impact: number): Level | undefined =>
-  criteria?.matrix.find(cell => cell.likelihood === likelihood && cell.impact === impact)?.level
-
 /**
  * Demo-only sample of what the server serves at /risk-assessments/criteria, kept beside the other
  * demo fixtures. The authoritative definition lives in the API; nothing here is used in production.
@@ -286,127 +154,6 @@ const demoCriteria: Criteria = {
   ],
 }
 
-const demoAssessment: Assessment = {
-  id: 'demo-assessment',
-  assessmentNo: 'DGRR-2026-0001',
-  title: 'Đánh giá rủi ro hạ tầng CNTT 2026',
-  scope: 'Thiết bị đầu cuối, hạ tầng mạng, phòng máy chủ và dịch vụ đám mây.',
-  methodology: 'ISO 27005 / NIST SP 800-30',
-  status: 'APPROVED',
-  startDate: '2026-08-01',
-  targetDate: '2026-09-15',
-  nextReviewAt: '2026-11-01',
-  owner: { id: 'it-1', fullName: 'Trần Đức Long' },
-  approver: { id: 'admin-1', fullName: 'Quản trị viên' },
-  department: { id: 'd-it', name: 'IT' },
-  _count: { risks: 3 },
-}
-const demoRisks: Risk[] = [
-  {
-    id: 'r1',
-    riskNo: 'RR-2026-0001',
-    title: 'Gián đoạn kết nối Internet tại văn phòng chính',
-    category: 'Hạ tầng mạng',
-    scenario: 'Đường truyền chính và thiết bị biên đồng thời gặp sự cố.',
-    threat: 'Lỗi nhà mạng hoặc thiết bị biên',
-    vulnerability: 'Chưa kiểm thử chuyển mạch dự phòng định kỳ',
-    existingControls: 'Hai đường truyền từ hai ISP, firewall HA',
-    status: 'TREATING',
-    likelihood: 4,
-    impact: 5,
-    inherentScore: 20,
-    inherentLevel: 'CRITICAL',
-    residualLikelihood: 2,
-    residualImpact: 4,
-    residualScore: 8,
-    residualLevel: 'MEDIUM',
-    treatmentStrategy: 'MITIGATE',
-    dueDate: '2026-09-05',
-    nextReviewAt: '2026-10-01',
-    owner: { id: 'it-1', fullName: 'Trần Đức Long' },
-    department: { id: 'd-it', name: 'IT' },
-    assessment: demoAssessment,
-    assets: [],
-    incidents: [],
-    controls: [
-      {
-        id: 'c1',
-        controlCode: 'A.8.14',
-        title: 'Dự phòng cơ sở xử lý thông tin',
-        framework: 'ISO/IEC 27001',
-        status: 'PARTIAL',
-        effectiveness: 60,
-      },
-    ],
-    treatments: [
-      {
-        id: 't1',
-        title: 'Diễn tập failover hai đường truyền',
-        status: 'IN_PROGRESS',
-        progress: 60,
-        dueDate: '2026-09-05',
-        assignee: { id: 'it-1', fullName: 'Trần Đức Long' },
-      },
-    ],
-  },
-  {
-    id: 'r2',
-    riskNo: 'RR-2026-0002',
-    title: 'Mã độc mã hóa dữ liệu máy người dùng',
-    category: 'An toàn thông tin',
-    scenario: 'Người dùng mở tệp đính kèm độc hại, mã độc lan qua thư mục dùng chung.',
-    threat: 'Phishing và ransomware',
-    vulnerability: 'Nhận thức người dùng và phân quyền thư mục chưa đồng đều',
-    existingControls: 'EDR, email filtering, backup hằng ngày',
-    status: 'ASSESSED',
-    likelihood: 3,
-    impact: 5,
-    inherentScore: 15,
-    inherentLevel: 'HIGH',
-    residualLikelihood: 2,
-    residualImpact: 4,
-    residualScore: 8,
-    residualLevel: 'MEDIUM',
-    treatmentStrategy: 'MITIGATE',
-    dueDate: '2026-09-20',
-    owner: { id: 'it-1', fullName: 'Trần Đức Long' },
-    department: { id: 'd-it', name: 'IT' },
-    assessment: demoAssessment,
-    assets: [],
-    incidents: [],
-    controls: [],
-    treatments: [],
-  },
-  {
-    id: 'r3',
-    riskNo: 'RR-2026-0003',
-    title: 'Hết hạn chứng thư SSL dịch vụ khách hàng',
-    category: 'Dịch vụ số',
-    scenario: 'Chứng thư hết hạn làm trình duyệt từ chối kết nối.',
-    threat: 'Bỏ sót lịch gia hạn',
-    vulnerability: 'Phụ thuộc theo dõi thủ công',
-    existingControls: 'Cảnh báo gia hạn AssetFlow',
-    status: 'MONITORING',
-    likelihood: 2,
-    impact: 4,
-    inherentScore: 8,
-    inherentLevel: 'MEDIUM',
-    residualLikelihood: 1,
-    residualImpact: 3,
-    residualScore: 3,
-    residualLevel: 'LOW',
-    treatmentStrategy: 'MITIGATE',
-    nextReviewAt: '2026-09-01',
-    owner: { id: 'admin-1', fullName: 'Quản trị viên' },
-    department: { id: 'd-it', name: 'IT' },
-    assessment: demoAssessment,
-    assets: [],
-    incidents: [],
-    controls: [],
-    treatments: [],
-  },
-]
-
 function summarize(items: Risk[]): Summary {
   const open = items.filter(item => !['ACCEPTED', 'CLOSED'].includes(item.status)),
     now = new Date()
@@ -452,18 +199,13 @@ const grid = (items: Risk[], pick: (item: Risk) => [number | undefined, number |
     }
   })
 
-export function RiskManagement({
-  assets,
-  demoMode,
-  currentUserName,
-}: {
-  assets: Asset[]
-  demoMode: boolean
-  currentUserName: string
-}) {
-  const [summary, setSummary] = useState<Summary>(demoMode ? summarize(demoRisks) : emptySummary)
-  const [risks, setRisks] = useState<Risk[]>(demoMode ? demoRisks : [])
-  const [assessments, setAssessments] = useState<Assessment[]>(demoMode ? [demoAssessment] : [])
+export function RiskManagement({ assets, demoMode }: { assets: Asset[]; demoMode: boolean; currentUserName: string }) {
+  const [initialDemo] = useState(() => (demoMode ? riskDemoStore.getState() : undefined))
+  const [summary, setSummary] = useState<Summary>(() => (initialDemo ? summarize(initialDemo.risks) : emptySummary))
+  const [risks, setRisks] = useState<Risk[]>(() => initialDemo?.risks.map(decorateDemoRisk) || [])
+  const [assessments, setAssessments] = useState<Assessment[]>(
+    () => initialDemo?.assessments.map(item => decorateDemoAssessment(item, initialDemo.risks)) || [],
+  )
   const [operators, setOperators] = useState<Lookup[]>(
     demoMode
       ? [
@@ -482,13 +224,49 @@ export function RiskManagement({
     [level, setLevel] = useState(''),
     [status, setStatus] = useState('')
   const [selected, setSelected] = useState<Risk>(),
-    [creatingRisk, setCreatingRisk] = useState(false),
+    [selectedAssessment, setSelectedAssessment] = useState<Assessment>()
+  const [creatingRisk, setCreatingRisk] = useState(false),
     [creatingAssessment, setCreatingAssessment] = useState(false)
+  const [editingRisk, setEditingRisk] = useState<Risk>(),
+    [editingAssessment, setEditingAssessment] = useState<Assessment>()
+  const [childDialog, setChildDialog] = useState<
+    | { kind: 'control'; riskId: string; record?: Control }
+    | { kind: 'treatment'; riskId: string; record?: Treatment; complete?: boolean }
+  >()
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>()
+  const [incidents, setIncidents] = useState<LinkOption[]>(
+    demoMode
+      ? [
+          { id: 'demo-incident-1', label: 'SC-DEMO-0001 · Gián đoạn kết nối Internet' },
+          { id: 'demo-incident-2', label: 'SC-DEMO-0002 · Cảnh báo mã độc' },
+        ]
+      : [],
+  )
+  const [detailLoading, setDetailLoading] = useState(false)
+  const detailRequest = useRef(0),
+    listRequest = useRef(0),
+    detailBusy = useRef(false)
   const [loading, setLoading] = useState(false),
     [error, setError] = useState('')
 
-  const load = async () => {
+  const loadLookups = useCallback(async () => {
     if (demoMode) return
+    try {
+      const [users, deps, incidentResult] = await Promise.all([
+        api.get<Lookup[]>('/risk-assessments/operators'),
+        api.get<Lookup[]>('/departments'),
+        api.get<{ data: Array<{ id: string; incidentNo: string; title: string }> }>('/incidents?limit=100'),
+      ])
+      setOperators(users)
+      setDepartments(deps)
+      setIncidents(incidentResult.data.map(item => ({ id: item.id, label: `${item.incidentNo} · ${item.title}` })))
+    } catch (reason) {
+      setError(apiMessage(reason))
+    }
+  }, [demoMode])
+  const load = useCallback(async () => {
+    if (demoMode) return
+    const request = ++listRequest.current
     setLoading(true)
     setError('')
     try {
@@ -507,32 +285,28 @@ export function RiskManagement({
         api.get<{ data: Risk[] }>(`/risk-assessments/risks?${params}`),
         api.get<{ data: Assessment[] }>('/risk-assessments?limit=100'),
       ])
+      if (request !== listRequest.current) return
       setSummary(stats)
       setRisks(riskResult.data)
       setAssessments(assessmentResult.data)
     } catch (reason) {
-      setError(apiMessage(reason))
+      if (request === listRequest.current) setError(apiMessage(reason))
     } finally {
-      setLoading(false)
+      if (request === listRequest.current) setLoading(false)
     }
-  }
+  }, [demoMode, query, level, status, cell, basis])
   useEffect(() => {
     const timer = setTimeout(() => void load(), query ? 250 : 0)
     return () => clearTimeout(timer)
-  }, [demoMode, query, level, status, cell, basis])
+  }, [load, query])
   useEffect(() => {
     if (demoMode) return
-    void Promise.all([api.get<Lookup[]>('/risk-assessments/operators'), api.get<Lookup[]>('/departments')])
-      .then(([users, deps]) => {
-        setOperators(users)
-        setDepartments(deps)
-      })
-      .catch(() => undefined)
+    void loadLookups()
     void api
       .get<Criteria>('/risk-assessments/criteria')
       .then(setCriteria)
       .catch(() => undefined)
-  }, [demoMode])
+  }, [demoMode, loadLookups])
   const shown = useMemo(
     () =>
       demoMode
@@ -553,167 +327,346 @@ export function RiskManagement({
     [demoMode, risks, query, level, status, cell, basis],
   )
 
-  /**
-   * ISO/IEC 27001:2022 §8.3 — residual risk has to be signed off by someone other than the risk
-   * owner. The API already enforces that and the acceptance criteria; the UI simply had no way to
-   * ask for it, which left the whole decision step invisible.
-   */
-  const reviewRisk = async (id: string, decision: 'ACCEPT_RESIDUAL' | 'CLOSE', note: string) => {
-    if (demoMode) {
-      setError('Chế độ demo không ghi nhận phê duyệt.')
-      return
+  const syncDemo = (nextRisks: Risk[], nextAssessments = assessments) => {
+    const decorated = nextRisks.map(item => {
+      const parent = nextAssessments.find(assessment => assessment.id === item.assessment.id) || item.assessment
+      return decorateDemoRisk({
+        ...item,
+        assessment: { id: parent.id, assessmentNo: parent.assessmentNo, title: parent.title, status: parent.status },
+      })
+    })
+    const parents = nextAssessments.map(item => decorateDemoAssessment(item, decorated))
+    riskDemoStore.setState({ risks: decorated, assessments: parents })
+    setRisks(decorated)
+    setAssessments(parents)
+    setSummary(summarize(decorated))
+    setSelected(current => (current ? decorated.find(item => item.id === current.id) : current))
+    setSelectedAssessment(current => (current ? parents.find(item => item.id === current.id) : current))
+  }
+  const fetchRisk = async (id: string) => {
+    if (!demoMode) return api.get<Risk>(`/risk-assessments/risks/${id}`)
+    const item = risks.find(risk => risk.id === id)
+    if (!item) throw new Error('Không tìm thấy rủi ro.')
+    return decorateDemoRisk(item)
+  }
+  const fetchAssessment = async (id: string) => {
+    if (!demoMode) return api.get<Assessment>(`/risk-assessments/${id}`)
+    const item = assessments.find(assessment => assessment.id === id)
+    if (!item) throw new Error('Không tìm thấy đợt đánh giá.')
+    return decorateDemoAssessment(item, risks)
+  }
+  const refresh = async (riskId?: string, assessmentId?: string) => {
+    await Promise.all([load(), loadLookups()])
+    try {
+      if (riskId) setSelected(await fetchRisk(riskId))
+      if (assessmentId || selectedAssessment)
+        setSelectedAssessment(await fetchAssessment(assessmentId || selectedAssessment!.id))
+    } catch (reason) {
+      setError(`Đã lưu thay đổi. Không thể tải lại chi tiết: ${apiMessage(reason)}`)
     }
+  }
+  const detailAction = async (action: () => Promise<void>) => {
+    if (detailBusy.current) return
+    detailBusy.current = true
+    const request = ++detailRequest.current
+    setDetailLoading(true)
+    setError('')
+    try {
+      await action()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : apiMessage(reason))
+    } finally {
+      if (request === detailRequest.current) {
+        detailBusy.current = false
+        setDetailLoading(false)
+      }
+    }
+  }
+  const openDetail = (item: Risk) =>
+    detailAction(async () => {
+      setSelected(await fetchRisk(item.id))
+    })
+  const openAssessment = (item: Assessment) =>
+    detailAction(async () => {
+      setSelectedAssessment(await fetchAssessment(item.id))
+    })
+  const editRisk = (item: Risk) =>
+    detailAction(async () => {
+      const fresh = await fetchRisk(item.id)
+      setSelected(fresh)
+      if (!fresh.permissions?.canEdit)
+        throw new Error(fresh.permissions?.editReason || 'Bạn không có quyền sửa rủi ro.')
+      setEditingRisk(fresh)
+    })
+  const editAssessment = (item: Assessment) =>
+    detailAction(async () => {
+      const fresh = await fetchAssessment(item.id)
+      setSelectedAssessment(fresh)
+      if (!fresh.permissions?.canEdit)
+        throw new Error(fresh.permissions?.editReason || 'Bạn không có quyền sửa đợt đánh giá.')
+      setEditingAssessment(fresh)
+    })
+  const openChild = (kind: 'control' | 'treatment', item: Risk, recordId?: string, complete?: boolean) =>
+    detailAction(async () => {
+      const fresh = await fetchRisk(item.id)
+      setSelected(fresh)
+      if (kind === 'control') {
+        const record = recordId ? fresh.controls.find(control => control.id === recordId) : undefined
+        if (recordId && !record) throw new Error('Biện pháp kiểm soát không còn tồn tại.')
+        if (!(record ? record.permissions?.canEdit : fresh.permissions?.canEdit))
+          throw new Error(
+            record?.permissions?.editReason || fresh.permissions?.editReason || 'Bạn không có quyền sửa kiểm soát.',
+          )
+        setChildDialog({ kind, riskId: fresh.id, record })
+      } else {
+        const record = recordId ? fresh.treatments.find(treatment => treatment.id === recordId) : undefined
+        if (recordId && !record) throw new Error('Hành động không còn tồn tại.')
+        if (!(record ? record.permissions?.canEdit : fresh.permissions?.canEdit))
+          throw new Error(
+            record?.permissions?.editReason || fresh.permissions?.editReason || 'Bạn không có quyền sửa hành động.',
+          )
+        setChildDialog({ kind, riskId: fresh.id, record, complete })
+      }
+    })
+  const prepareDelete = (target: DeleteTarget) =>
+    detailAction(async () => {
+      let fresh: DeleteTarget
+      if (target.kind === 'assessment') fresh = { kind: 'assessment', record: await fetchAssessment(target.record.id) }
+      else {
+        const risk = await fetchRisk(target.kind === 'risk' ? target.record.id : target.riskId)
+        setSelected(risk)
+        if (target.kind === 'risk') fresh = { kind: 'risk', record: risk }
+        else if (target.kind === 'control') {
+          const record = risk.controls.find(item => item.id === target.record.id)
+          if (!record) throw new Error('Biện pháp kiểm soát không còn tồn tại.')
+          fresh = { kind: 'control', record, riskId: risk.id }
+        } else {
+          const record = risk.treatments.find(item => item.id === target.record.id)
+          if (!record) throw new Error('Hành động không còn tồn tại.')
+          fresh = { kind: 'treatment', record, riskId: risk.id }
+        }
+      }
+      setDeleteTarget(fresh)
+    })
+  const reviewRisk = async (id: string, decision: 'ACCEPT_RESIDUAL' | 'CLOSE', note: string) => {
+    if (demoMode) throw new Error('Chế độ demo không ghi nhận phê duyệt.')
     await api.post(`/risk-assessments/risks/${id}/reviews`, { decision, note })
-    setSelected(await api.get<Risk>(`/risk-assessments/risks/${id}`))
-    await load()
+    await refresh(id)
   }
   const reviewAssessment = async (id: string, decision: 'SUBMIT' | 'APPROVE' | 'RETURN_FOR_CHANGES', note: string) => {
-    if (demoMode) {
-      setError('Chế độ demo không ghi nhận phê duyệt.')
-      return
-    }
+    if (demoMode) throw new Error('Chế độ demo không ghi nhận phê duyệt.')
     await api.post(`/risk-assessments/${id}/reviews`, { decision, note })
-    await load()
-  }
-
-  const submitAssessment = async (item: Assessment, decision: 'SUBMIT' | 'APPROVE' | 'RETURN_FOR_CHANGES') => {
-    const prompts: Record<typeof decision, string> = {
-      SUBMIT: `Trình duyệt ${item.assessmentNo}. Ghi căn cứ trình duyệt:`,
-      APPROVE: `Phê duyệt ${item.assessmentNo}. Ghi căn cứ phê duyệt:`,
-      RETURN_FOR_CHANGES: `Trả lại ${item.assessmentNo}. Ghi nội dung cần sửa:`,
-    }
-    // ISO/IEC 27005 §8.6 keeps the rationale with the decision, and the API rejects an empty note.
-    const note = window.prompt(prompts[decision])?.trim()
-    if (!note) return
-    try {
-      await reviewAssessment(item.id, decision, note)
-    } catch (reason) {
-      setError(apiMessage(reason))
-    }
-  }
-
-  const openDetail = async (item: Risk) => {
-    if (demoMode) return setSelected(item)
-    try {
-      setSelected(await api.get<Risk>(`/risk-assessments/risks/${item.id}`))
-    } catch (reason) {
-      setError(apiMessage(reason))
-    }
+    await refresh(undefined, id)
   }
   const saveAssessment = async (body: any) => {
     if (demoMode) {
-      const created = {
+      if (editingAssessment && !decorateDemoAssessment(editingAssessment, risks).permissions?.canEdit)
+        throw new Error('Đợt đánh giá không còn được sửa.')
+      const current = editingAssessment
+      const created: Assessment = {
+        ...current,
         ...body,
-        id: `assessment-${Date.now()}`,
-        assessmentNo: `DGRR-DEMO-${assessments.length + 1}`,
-        status: 'DRAFT',
-        owner: operators.find(x => x.id === body.ownerId)!,
-        approver: operators.find(x => x.id === body.approverId),
-        department: departments.find(x => x.id === body.departmentId),
-        _count: { risks: 0 },
-      } as Assessment
-      setAssessments(items => [created, ...items])
-      setCreatingAssessment(false)
-      return
+        id: current?.id || `assessment-${Date.now()}`,
+        assessmentNo: current?.assessmentNo || `DGRR-DEMO-${Date.now()}`,
+        status: current?.status || 'DRAFT',
+        owner: body.ownerId === undefined ? current?.owner : operators.find(item => item.id === body.ownerId),
+        approver:
+          body.approverId === undefined ? current?.approver : operators.find(item => item.id === body.approverId),
+        department:
+          body.departmentId === undefined
+            ? current?.department
+            : departments.find(item => item.id === body.departmentId),
+        reviews: current?.reviews || [],
+      }
+      syncDemo(
+        risks,
+        current ? assessments.map(item => (item.id === current.id ? created : item)) : [created, ...assessments],
+      )
+    } else {
+      if (editingAssessment) {
+        if (Object.keys(body).length) await api.patch(`/risk-assessments/${editingAssessment.id}`, body)
+        await refresh(undefined, editingAssessment.id)
+      } else {
+        await api.post('/risk-assessments', body)
+        await refresh()
+      }
     }
-    await api.post('/risk-assessments', body)
+    setEditingAssessment(undefined)
     setCreatingAssessment(false)
-    await load()
   }
   const saveRisk = async (body: any) => {
     if (demoMode) {
-      const inherentScore = body.likelihood * body.impact,
-        residualScore =
-          body.residualLikelihood && body.residualImpact ? body.residualLikelihood * body.residualImpact : undefined,
-        assessment = assessments.find(x => x.id === body.assessmentId)!
-      const created: Risk = {
-        ...body,
-        id: `risk-${Date.now()}`,
-        riskNo: `RR-DEMO-${risks.length + 1}`,
-        status: 'IDENTIFIED',
-        inherentScore,
-        inherentLevel: cellLevel(criteria, body.likelihood, body.impact),
-        residualScore,
-        residualLevel: residualScore
-          ? cellLevel(criteria, Number(body.residualLikelihood), Number(body.residualImpact))
-          : undefined,
-        owner: operators.find(x => x.id === body.ownerId)!,
-        department: departments.find(x => x.id === body.departmentId),
-        assessment,
-        assets: [],
-        incidents: [],
-        controls: [],
-        treatments: [],
-      }
-      setRisks(items => [created, ...items])
-      setSummary(summarize([created, ...risks]))
-      setCreatingRisk(false)
-      return
-    }
-    const { assessmentId, ...payload } = body
-    await api.post(`/risk-assessments/${assessmentId}/risks`, payload)
-    setCreatingRisk(false)
-    await load()
-  }
-  const addControl = async (riskId: string, body: any) => {
-    if (demoMode) {
-      setSelected(current =>
-        current ? { ...current, controls: [...current.controls, { ...body, id: `control-${Date.now()}` }] } : current,
-      )
-      return
-    }
-    await api.post(`/risk-assessments/risks/${riskId}/controls`, body)
-    setSelected(await api.get<Risk>(`/risk-assessments/risks/${riskId}`))
-    await load()
-  }
-  const addTreatment = async (riskId: string, body: any) => {
-    if (demoMode) {
-      setSelected(current =>
-        current
-          ? {
-              ...current,
-              status: 'TREATMENT_PLANNED',
-              treatments: [
-                ...current.treatments,
-                {
-                  ...body,
-                  id: `treatment-${Date.now()}`,
-                  status: 'PLANNED',
-                  progress: 0,
-                  assignee: operators.find(x => x.id === body.assigneeId)!,
+      const current = editingRisk
+      if (current && !decorateDemoRisk(current).permissions?.canEdit) throw new Error('Rủi ro không còn được sửa.')
+      const parent = assessments.find(item => item.id === (current?.assessment.id || body.assessmentId))!
+      if (!current && !parent.permissions?.canManageRisks)
+        throw new Error('Đợt đánh giá đang khóa việc quản lý rủi ro.')
+      const values = { ...current, ...body }
+      const linkedAssets =
+        body.assetIds === undefined
+          ? current?.assets || []
+          : body.assetIds.map((id: string) => {
+              const previous = current?.assets.find(link => link.asset.id === id)
+              const item = assets.find(asset => (asset.apiId || String(asset.id)) === id)
+              return previous || { asset: { id, assetTag: item?.code || id, name: item?.name || id } }
+            })
+      const linkedIncidents =
+        body.incidentIds === undefined
+          ? current?.incidents || []
+          : body.incidentIds.map(
+              (id: string) =>
+                current?.incidents.find(link => link.incident.id === id) || {
+                  incident: {
+                    id,
+                    incidentNo: id,
+                    title: incidents.find(item => item.id === id)?.label || id,
+                    status: 'OPEN',
+                  },
                 },
-              ],
-            }
-          : current,
-      )
-      return
+            )
+      const created: Risk = {
+        ...values,
+        id: current?.id || `risk-${Date.now()}`,
+        riskNo: current?.riskNo || `RR-DEMO-${Date.now()}`,
+        status: current?.status || 'IDENTIFIED',
+        inherentScore: values.likelihood * values.impact,
+        inherentLevel: cellLevel(criteria, values.likelihood, values.impact) || 'LOW',
+        residualScore:
+          values.residualLikelihood && values.residualImpact
+            ? values.residualLikelihood * values.residualImpact
+            : undefined,
+        residualLevel:
+          values.residualLikelihood && values.residualImpact
+            ? cellLevel(criteria, values.residualLikelihood, values.residualImpact)
+            : undefined,
+        owner: body.ownerId === undefined ? current?.owner : operators.find(item => item.id === body.ownerId),
+        department:
+          body.departmentId === undefined
+            ? current?.department
+            : departments.find(item => item.id === body.departmentId),
+        assessment: parent,
+        assets: linkedAssets,
+        incidents: linkedIncidents,
+        controls: current?.controls || [],
+        treatments: current?.treatments || [],
+        reviews: current?.reviews || [],
+      }
+      syncDemo(current ? risks.map(item => (item.id === current.id ? created : item)) : [created, ...risks])
+    } else {
+      if (editingRisk) {
+        if (Object.keys(body).length) await api.patch(`/risk-assessments/risks/${editingRisk.id}`, body)
+        await refresh(editingRisk.id)
+      } else {
+        const { assessmentId, ...payload } = body
+        await api.post(`/risk-assessments/${assessmentId}/risks`, payload)
+        await refresh()
+      }
     }
-    await api.post(`/risk-assessments/risks/${riskId}/treatments`, body)
-    setSelected(await api.get<Risk>(`/risk-assessments/risks/${riskId}`))
-    await load()
+    setEditingRisk(undefined)
+    setCreatingRisk(false)
   }
-  const completeTreatment = async (riskId: string, treatment: Treatment) => {
-    const outcome = window.prompt(
-      'Kết quả thực hiện hành động xử lý:',
-      treatment.outcome || 'Đã hoàn tất và kiểm tra hiệu lực',
-    )
-    if (!outcome) return
+  const saveChild = async (body: any) => {
+    if (!childDialog) return
+    const { kind, riskId, record } = childDialog
     if (demoMode) {
-      setSelected(current =>
-        current
-          ? {
-              ...current,
-              treatments: current.treatments.map(item =>
-                item.id === treatment.id ? { ...item, status: 'COMPLETED', progress: 100, outcome } : item,
-              ),
-            }
-          : current,
-      )
+      const risk = decorateDemoRisk(risks.find(item => item.id === riskId)!)
+      if (!(record ? record.permissions?.canEdit : risk.permissions?.canEdit))
+        throw new Error('Không được sửa hồ sơ trong trạng thái này.')
+      let updated: Risk
+      if (kind === 'control') {
+        const control: Control = { ...record, ...body, id: record?.id || `control-${Date.now()}` }
+        updated = {
+          ...risk,
+          controls: record
+            ? risk.controls.map(item => (item.id === record.id ? control : item))
+            : [...risk.controls, control],
+        }
+      } else {
+        const treatment: Treatment = {
+          ...record,
+          ...body,
+          ...mergeDemoTreatment(record as Treatment | undefined, body, new Date().toISOString()),
+          id: record?.id || `treatment-${Date.now()}`,
+          assignee:
+            body.assigneeId === undefined
+              ? (record as Treatment | undefined)?.assignee
+              : operators.find(item => item.id === body.assigneeId),
+        }
+        const treatments = record
+          ? risk.treatments.map(item => (item.id === record.id ? treatment : item))
+          : [...risk.treatments, treatment]
+        const workflowChanged = !record || Object.hasOwn(body, 'status') || Object.hasOwn(body, 'progress')
+        updated = {
+          ...risk,
+          treatments,
+          status: workflowChanged ? demoRiskStatusAfterTreatments(risk.status, treatments) : risk.status,
+        }
+      }
+      syncDemo(risks.map(item => (item.id === riskId ? updated : item)))
+    } else {
+      if (record) {
+        if (Object.keys(body).length)
+          await api.patch(`/risk-assessments/${kind === 'control' ? 'controls' : 'treatments'}/${record.id}`, body)
+      } else await api.post(`/risk-assessments/risks/${riskId}/${kind === 'control' ? 'controls' : 'treatments'}`, body)
+      await refresh(riskId)
+    }
+  }
+  const deleteRecord = async (target: DeleteTarget) => {
+    if (demoMode) {
+      if (target.kind === 'assessment') {
+        const record = await fetchAssessment(target.record.id)
+        if (!record.permissions?.canDelete) throw new Error(record.permissions?.deleteReason || 'Không thể xóa đợt.')
+        syncDemo(
+          risks,
+          assessments.filter(item => item.id !== record.id),
+        )
+      } else {
+        const risk = await fetchRisk(target.kind === 'risk' ? target.record.id : target.riskId)
+        const record =
+          target.kind === 'risk'
+            ? risk
+            : target.kind === 'control'
+              ? risk.controls.find(item => item.id === target.record.id)
+              : risk.treatments.find(item => item.id === target.record.id)
+        if (!record?.permissions?.canDelete)
+          throw new Error(record?.permissions?.deleteReason || 'Không thể xóa hồ sơ.')
+        if (target.kind === 'risk') syncDemo(risks.filter(item => item.id !== risk.id))
+        else if (target.kind === 'control')
+          syncDemo(
+            risks.map(item =>
+              item.id === risk.id
+                ? { ...risk, controls: risk.controls.filter(control => control.id !== record.id) }
+                : item,
+            ),
+          )
+        else {
+          const treatments = risk.treatments.filter(item => item.id !== record.id)
+          syncDemo(
+            risks.map(item =>
+              item.id === risk.id
+                ? { ...risk, treatments, status: demoRiskStatusAfterTreatments(risk.status, treatments) }
+                : item,
+            ),
+          )
+        }
+      }
       return
     }
-    await api.patch(`/risk-assessments/treatments/${treatment.id}`, { status: 'COMPLETED', progress: 100, outcome })
-    setSelected(await api.get<Risk>(`/risk-assessments/risks/${riskId}`))
-    await load()
+    const endpoint =
+      target.kind === 'assessment'
+        ? `/risk-assessments/${target.record.id}`
+        : `/risk-assessments/${target.kind === 'risk' ? 'risks' : target.kind === 'control' ? 'controls' : 'treatments'}/${target.record.id}`
+    await api.delete<{ deleted: true }>(endpoint)
+    if (target.kind === 'risk') setSelected(undefined)
+    if (target.kind === 'assessment') setSelectedAssessment(undefined)
+    await Promise.all([load(), loadLookups()])
+    try {
+      if (target.kind === 'control' || target.kind === 'treatment') setSelected(await fetchRisk(target.riskId))
+      if (selectedAssessment && !(target.kind === 'assessment' && target.record.id === selectedAssessment.id))
+        setSelectedAssessment(await fetchAssessment(selectedAssessment.id))
+    } catch (reason) {
+      setError(`Đã xóa hồ sơ. Không thể tải lại chi tiết: ${apiMessage(reason)}`)
+    }
   }
 
   const activeMatrix = basis === 'RESIDUAL' ? summary.residualMatrix : summary.matrix
@@ -810,6 +763,12 @@ export function RiskManagement({
           </button>
           <button
             className="btn primary"
+            disabled={Boolean(assessments.length && !assessments.some(item => item.permissions?.canManageRisks))}
+            title={
+              assessments.length && !assessments.some(item => item.permissions?.canManageRisks)
+                ? 'Các đợt hiện có đang khóa việc quản lý rủi ro.'
+                : undefined
+            }
             onClick={() => (assessments.length ? setCreatingRisk(true) : setCreatingAssessment(true))}
           >
             <Plus size={16} />
@@ -822,6 +781,11 @@ export function RiskManagement({
           <AlertTriangle size={16} />
           {error}
         </div>
+      )}
+      {detailLoading && (
+        <p className="risk-loading" role="status">
+          Đang tải hồ sơ và quyền thao tác…
+        </p>
       )}
       <section className="risk-metrics">
         {metrics.map((item, index) => (
@@ -1093,14 +1057,16 @@ Mức: ${itemLevel ? levelLabels[itemLevel] : '—'}`}
                   <th>THỜI GIAN</th>
                   <th>SỐ RỦI RO</th>
                   <th>TRẠNG THÁI</th>
-                  <th>PHÊ DUYỆT</th>
+                  <th>THAO TÁC</th>
                 </tr>
               </thead>
               <tbody>
                 {assessments.map(item => (
                   <tr key={item.id}>
                     <td>
-                      <b className="risk-code">{item.assessmentNo}</b>
+                      <button className="risk-link" onClick={() => void openAssessment(item)}>
+                        {item.assessmentNo}
+                      </button>
                     </td>
                     <td>
                       <b>{item.title}</b>
@@ -1118,25 +1084,18 @@ Mức: ${itemLevel ? levelLabels[itemLevel] : '—'}`}
                       </span>
                     </td>
                     <td className="risk-assessment-actions">
-                      {item.status === 'DRAFT' && (
-                        <button className="btn secondary" onClick={() => void submitAssessment(item, 'SUBMIT')}>
-                          Trình duyệt
-                        </button>
-                      )}
-                      {item.status === 'IN_REVIEW' && (
-                        <>
-                          <button className="btn primary" onClick={() => void submitAssessment(item, 'APPROVE')}>
-                            Phê duyệt
-                          </button>
-                          <button
-                            className="btn secondary"
-                            onClick={() => void submitAssessment(item, 'RETURN_FOR_CHANGES')}
-                          >
-                            Trả lại
-                          </button>
-                        </>
-                      )}
-                      {item.status !== 'DRAFT' && item.status !== 'IN_REVIEW' && <span className="muted">—</span>}
+                      <button
+                        className="btn secondary"
+                        disabled={detailLoading}
+                        onClick={() => void openAssessment(item)}
+                      >
+                        Chi tiết
+                      </button>
+                      <RecordActions
+                        permissions={item.permissions}
+                        onEdit={() => void editAssessment(item)}
+                        onDelete={() => void prepareDelete({ kind: 'assessment', record: item })}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -1156,187 +1115,92 @@ Mức: ${itemLevel ? levelLabels[itemLevel] : '—'}`}
           </p>
         </div>
       </section>
-      {creatingAssessment && (
-        <AssessmentModal
-          operators={operators}
-          departments={departments}
-          currentUserName={currentUserName}
-          onClose={() => setCreatingAssessment(false)}
-          onSave={saveAssessment}
-        />
-      )}
-      {showCriteria && criteria && <CriteriaModal criteria={criteria} onClose={() => setShowCriteria(false)} />}
-      {creatingRisk && (
-        <RiskModal
-          assessments={assessments}
-          operators={operators}
-          departments={departments}
-          assets={assets}
-          criteria={criteria}
-          onClose={() => setCreatingRisk(false)}
-          onSave={saveRisk}
+      {selectedAssessment && (
+        <AssessmentDetail
+          key={selectedAssessment.id}
+          assessment={selectedAssessment}
+          onClose={() => setSelectedAssessment(undefined)}
+          onEdit={() => void editAssessment(selectedAssessment)}
+          onDelete={() => void prepareDelete({ kind: 'assessment', record: selectedAssessment })}
+          onOpenRisk={item => void openDetail(item)}
+          onReview={(decision, note) => reviewAssessment(selectedAssessment.id, decision, note)}
         />
       )}
       {selected && (
         <RiskDetail
+          key={selected.id}
           risk={selected}
-          operators={operators}
           criteria={criteria}
           reviewRisk={reviewRisk}
           onClose={() => setSelected(undefined)}
-          addControl={addControl}
-          addTreatment={addTreatment}
-          completeTreatment={completeTreatment}
+          onEdit={() => void editRisk(selected)}
+          onDelete={() => void prepareDelete({ kind: 'risk', record: selected })}
+          onControl={(record?: Control) => void openChild('control', selected, record?.id)}
+          onTreatment={(record?: Treatment, complete?: boolean) =>
+            void openChild('treatment', selected, record?.id, complete)
+          }
+          onDeleteControl={record => void prepareDelete({ kind: 'control', record, riskId: selected.id })}
+          onDeleteTreatment={record => void prepareDelete({ kind: 'treatment', record, riskId: selected.id })}
+        />
+      )}
+      {(creatingAssessment || editingAssessment) && (
+        <AssessmentModal
+          key={`assessment-form-${editingAssessment?.id || 'new'}`}
+          assessment={editingAssessment}
+          operators={operators}
+          departments={departments}
+          onClose={() => {
+            setEditingAssessment(undefined)
+            setCreatingAssessment(false)
+          }}
+          onSave={saveAssessment}
+        />
+      )}
+      {showCriteria && criteria && <CriteriaModal criteria={criteria} onClose={() => setShowCriteria(false)} />}
+      {(creatingRisk || editingRisk) && (
+        <RiskModal
+          key={`risk-form-${editingRisk?.id || 'new'}`}
+          risk={editingRisk}
+          assessments={assessments}
+          operators={operators}
+          departments={departments}
+          assets={demoMode ? assets.map(item => ({ ...item, apiId: item.apiId || String(item.id) })) : assets}
+          incidents={incidents}
+          criteria={criteria}
+          onClose={() => {
+            setEditingRisk(undefined)
+            setCreatingRisk(false)
+          }}
+          onSave={saveRisk}
+        />
+      )}
+      {childDialog?.kind === 'control' && (
+        <ControlModal
+          key={childDialog.record?.id || 'new-control'}
+          control={childDialog.record}
+          onClose={() => setChildDialog(undefined)}
+          onSave={saveChild}
+        />
+      )}
+      {childDialog?.kind === 'treatment' && (
+        <TreatmentModal
+          key={`${childDialog.record?.id || 'new-treatment'}-${Boolean(childDialog.complete)}`}
+          treatment={childDialog.record}
+          complete={childDialog.complete}
+          operators={operators}
+          onClose={() => setChildDialog(undefined)}
+          onSave={saveChild}
+        />
+      )}
+      {deleteTarget && (
+        <DeleteDialog
+          key={`${deleteTarget.kind}-${deleteTarget.record.id}`}
+          target={deleteTarget}
+          onClose={() => setDeleteTarget(undefined)}
+          onDelete={deleteRecord}
         />
       )}
     </main>
-  )
-}
-
-function AssessmentModal({
-  operators,
-  departments,
-  onClose,
-  onSave,
-}: {
-  operators: Lookup[]
-  departments: Lookup[]
-  currentUserName: string
-  onClose: () => void
-  onSave: (body: any) => Promise<void>
-}) {
-  const [form, setForm] = useState<any>({
-      title: '',
-      description: '',
-      scope: '',
-      methodology: 'ISO_27005_NIST_800_30',
-      ownerId: operators[0]?.id || '',
-      approverId: operators[1]?.id || '',
-      departmentId: '',
-      startDate: new Date().toISOString().slice(0, 10),
-      targetDate: '',
-      nextReviewAt: '',
-    }),
-    [error, setError] = useState(''),
-    [saving, setSaving] = useState(false)
-  const set = (key: string, value: unknown) => setForm((current: any) => ({ ...current, [key]: value }))
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault()
-    setSaving(true)
-    setError('')
-    try {
-      await onSave({
-        ...form,
-        approverId: form.approverId || undefined,
-        departmentId: form.departmentId || undefined,
-        targetDate: form.targetDate || undefined,
-        nextReviewAt: form.nextReviewAt || undefined,
-      })
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Không thể tạo đợt đánh giá')
-    } finally {
-      setSaving(false)
-    }
-  }
-  return (
-    <div className="modal-backdrop" onMouseDown={event => event.target === event.currentTarget && onClose()}>
-      <form className="modal risk-modal" onSubmit={submit}>
-        <div className="modal-head">
-          <div>
-            <h2>Tạo đợt đánh giá rủi ro</h2>
-            <p>Xác định phạm vi, trách nhiệm và chu kỳ rà soát trước khi ghi nhận rủi ro.</p>
-          </div>
-          <button type="button" className="icon-btn" onClick={onClose}>
-            <X size={20} />
-          </button>
-        </div>
-        <div className="risk-form-grid">
-          <label className="wide">
-            Tên đợt đánh giá
-            <input autoFocus required value={form.title} onChange={e => set('title', e.target.value)} />
-          </label>
-          <label className="wide">
-            Phạm vi đánh giá
-            <textarea
-              required
-              rows={3}
-              value={form.scope}
-              onChange={e => set('scope', e.target.value)}
-              placeholder="Hệ thống, tài sản, dịch vụ, dữ liệu và quy trình nằm trong phạm vi..."
-            />
-          </label>
-          <label>
-            Chủ sở hữu
-            <select required value={form.ownerId} onChange={e => set('ownerId', e.target.value)}>
-              <option value="">Chọn người chịu trách nhiệm</option>
-              {operators.map(item => (
-                <option value={item.id} key={item.id}>
-                  {item.fullName}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Người phê duyệt
-            <select value={form.approverId} onChange={e => set('approverId', e.target.value)}>
-              <option value="">Chỉ định sau</option>
-              {operators
-                .filter(item => item.id !== form.ownerId)
-                .map(item => (
-                  <option value={item.id} key={item.id}>
-                    {item.fullName}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <label>
-            Phòng ban / phạm vi
-            <select value={form.departmentId} onChange={e => set('departmentId', e.target.value)}>
-              <option value="">Toàn công ty</option>
-              {departments.map(item => (
-                <option value={item.id} key={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Phương pháp
-            <select value={form.methodology} onChange={e => set('methodology', e.target.value)}>
-              <option value="ISO_27005_NIST_800_30">ISO/IEC 27005 + NIST SP 800-30</option>
-              <option value="NIST_CSF_2">NIST CSF 2.0</option>
-              <option value="INTERNAL">Khung nội bộ</option>
-            </select>
-          </label>
-          <label>
-            Ngày bắt đầu
-            <input type="date" required value={form.startDate} onChange={e => set('startDate', e.target.value)} />
-          </label>
-          <label>
-            Ngày hoàn thành dự kiến
-            <input type="date" value={form.targetDate} onChange={e => set('targetDate', e.target.value)} />
-          </label>
-          <label>
-            Ngày rà soát tiếp theo
-            <input type="date" value={form.nextReviewAt} onChange={e => set('nextReviewAt', e.target.value)} />
-          </label>
-          <label>
-            Mô tả
-            <textarea rows={2} value={form.description} onChange={e => set('description', e.target.value)} />
-          </label>
-          {error && <div className="risk-form-error wide">{error}</div>}
-        </div>
-        <div className="modal-actions">
-          <button type="button" className="btn secondary" onClick={onClose}>
-            Hủy
-          </button>
-          <button className="btn primary" disabled={saving}>
-            <Check size={16} />
-            {saving ? 'Đang lưu…' : 'Tạo đợt đánh giá'}
-          </button>
-        </div>
-      </form>
-    </div>
   )
 }
 
@@ -1454,566 +1318,6 @@ function CriteriaModal({ criteria, onClose }: { criteria: Criteria; onClose: () 
           </button>
         </div>
       </div>
-    </div>
-  )
-}
-
-function RiskModal({
-  assessments,
-  operators,
-  departments,
-  assets,
-  criteria,
-  onClose,
-  onSave,
-}: {
-  assessments: Assessment[]
-  operators: Lookup[]
-  departments: Lookup[]
-  assets: Asset[]
-  criteria?: Criteria
-  onClose: () => void
-  onSave: (body: any) => Promise<void>
-}) {
-  const [form, setForm] = useState<any>({
-      assessmentId: assessments[0]?.id || '',
-      title: '',
-      category: 'An toàn thông tin',
-      scenario: '',
-      threat: '',
-      vulnerability: '',
-      existingControls: '',
-      likelihood: 3,
-      impact: 3,
-      residualLikelihood: '',
-      residualImpact: '',
-      treatmentStrategy: 'MITIGATE',
-      acceptanceRationale: '',
-      ownerId: operators[0]?.id || '',
-      departmentId: '',
-      dueDate: '',
-      nextReviewAt: '',
-      assetId: '',
-    }),
-    [error, setError] = useState(''),
-    [saving, setSaving] = useState(false)
-  const set = (key: string, value: unknown) => setForm((current: any) => ({ ...current, [key]: value }))
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault()
-    setSaving(true)
-    setError('')
-    try {
-      await onSave({
-        ...form,
-        likelihood: Number(form.likelihood),
-        impact: Number(form.impact),
-        residualLikelihood: form.residualLikelihood ? Number(form.residualLikelihood) : undefined,
-        residualImpact: form.residualImpact ? Number(form.residualImpact) : undefined,
-        acceptanceRationale: form.acceptanceRationale || undefined,
-        departmentId: form.departmentId || undefined,
-        dueDate: form.dueDate || undefined,
-        nextReviewAt: form.nextReviewAt || undefined,
-        assetIds: form.assetId ? [form.assetId] : [],
-        incidentIds: [],
-      })
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Không thể ghi nhận rủi ro')
-    } finally {
-      setSaving(false)
-    }
-  }
-  const inherent = Number(form.likelihood) * Number(form.impact),
-    inherentLevel = cellLevel(criteria, Number(form.likelihood), Number(form.impact)),
-    residual =
-      form.residualLikelihood && form.residualImpact
-        ? Number(form.residualLikelihood) * Number(form.residualImpact)
-        : 0,
-    residualLevel =
-      form.residualLikelihood && form.residualImpact
-        ? cellLevel(criteria, Number(form.residualLikelihood), Number(form.residualImpact))
-        : undefined,
-    residualRule = residualLevel ? criteria?.acceptanceCriteria.find(item => item.level === residualLevel) : undefined
-  return (
-    <div className="modal-backdrop" onMouseDown={event => event.target === event.currentTarget && onClose()}>
-      <form className="modal risk-modal risk-item-modal" onSubmit={submit}>
-        <div className="modal-head">
-          <div>
-            <h2>Ghi nhận rủi ro CNTT</h2>
-            <p>Mô tả theo kịch bản: tài sản/phạm vi – mối đe dọa – điểm yếu – ảnh hưởng.</p>
-          </div>
-          <button type="button" className="icon-btn" onClick={onClose}>
-            <X size={20} />
-          </button>
-        </div>
-        <div className="risk-form-grid">
-          <label>
-            Đợt đánh giá
-            <select required value={form.assessmentId} onChange={e => set('assessmentId', e.target.value)}>
-              {assessments
-                .filter(item => !['CLOSED', 'CANCELLED'].includes(item.status))
-                .map(item => (
-                  <option value={item.id} key={item.id}>
-                    {item.assessmentNo} · {item.title}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <label>
-            Nhóm rủi ro
-            <select value={form.category} onChange={e => set('category', e.target.value)}>
-              {[
-                'An toàn thông tin',
-                'Hạ tầng mạng',
-                'Phần cứng',
-                'Phần mềm',
-                'Dịch vụ số',
-                'Dữ liệu',
-                'Nhà cung cấp',
-                'Liên tục kinh doanh',
-                'Tuân thủ',
-                'Khác',
-              ].map(item => (
-                <option key={item}>{item}</option>
-              ))}
-            </select>
-          </label>
-          <label className="wide">
-            Tiêu đề rủi ro
-            <input autoFocus required value={form.title} onChange={e => set('title', e.target.value)} />
-          </label>
-          <label className="wide">
-            Kịch bản rủi ro
-            <textarea
-              required
-              rows={2}
-              value={form.scenario}
-              onChange={e => set('scenario', e.target.value)}
-              placeholder="Điều gì có thể xảy ra và gây ra kết quả nào?"
-            />
-          </label>
-          <label>
-            Mối đe dọa
-            <textarea required rows={2} value={form.threat} onChange={e => set('threat', e.target.value)} />
-          </label>
-          <label>
-            Điểm yếu / lỗ hổng
-            <textarea
-              required
-              rows={2}
-              value={form.vulnerability}
-              onChange={e => set('vulnerability', e.target.value)}
-            />
-          </label>
-          <label className="wide">
-            Biện pháp kiểm soát hiện có
-            <textarea rows={2} value={form.existingControls} onChange={e => set('existingControls', e.target.value)} />
-          </label>
-          <h3 className="wide">Đánh giá rủi ro vốn có</h3>
-          <label>
-            Xác suất (1–5)
-            <select value={form.likelihood} onChange={e => set('likelihood', e.target.value)}>
-              {[1, 2, 3, 4, 5].map(item => (
-                <option key={item}>{item}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Ảnh hưởng (1–5)
-            <select value={form.impact} onChange={e => set('impact', e.target.value)}>
-              {[1, 2, 3, 4, 5].map(item => (
-                <option key={item}>{item}</option>
-              ))}
-            </select>
-          </label>
-          <div className={`risk-score-preview ${(inherentLevel || '').toLowerCase()}`}>
-            <span>Rủi ro vốn có</span>
-            <b>{inherentLevel ? `${inherent} · ${levelLabels[inherentLevel]}` : `${inherent}`}</b>
-          </div>
-          <label>
-            Chiến lược
-            <select value={form.treatmentStrategy} onChange={e => set('treatmentStrategy', e.target.value)}>
-              {Object.entries(strategyLabels).map(([value, label]) => (
-                <option value={value} key={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <h3 className="wide">Rủi ro còn lại sau kiểm soát</h3>
-          <label>
-            Xác suất còn lại
-            <select value={form.residualLikelihood} onChange={e => set('residualLikelihood', e.target.value)}>
-              <option value="">Chưa đánh giá</option>
-              {[1, 2, 3, 4, 5].map(item => (
-                <option key={item}>{item}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Ảnh hưởng còn lại
-            <select value={form.residualImpact} onChange={e => set('residualImpact', e.target.value)}>
-              <option value="">Chưa đánh giá</option>
-              {[1, 2, 3, 4, 5].map(item => (
-                <option key={item}>{item}</option>
-              ))}
-            </select>
-          </label>
-          <div className={`risk-score-preview ${(residualLevel || '').toLowerCase()}`}>
-            <span>Rủi ro còn lại</span>
-            <b>{residualLevel ? `${residual} · ${levelLabels[residualLevel]}` : 'Chưa đánh giá'}</b>
-            {residualRule && !residualRule.acceptable && <small>{residualRule.rule}</small>}
-          </div>
-          <label>
-            Chủ sở hữu
-            <select required value={form.ownerId} onChange={e => set('ownerId', e.target.value)}>
-              {operators.map(item => (
-                <option value={item.id} key={item.id}>
-                  {item.fullName}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Phòng ban
-            <select value={form.departmentId} onChange={e => set('departmentId', e.target.value)}>
-              <option value="">Toàn công ty</option>
-              {departments.map(item => (
-                <option value={item.id} key={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Tài sản liên quan
-            <select value={form.assetId} onChange={e => set('assetId', e.target.value)}>
-              <option value="">Không gắn tài sản cụ thể</option>
-              {assets
-                .filter(item => item.apiId)
-                .map(item => (
-                  <option value={item.apiId} key={item.apiId}>
-                    {item.code} · {item.name}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <label>
-            Hạn xử lý
-            <input type="date" value={form.dueDate} onChange={e => set('dueDate', e.target.value)} />
-          </label>
-          {form.treatmentStrategy === 'ACCEPT' && (
-            <label className="wide">
-              Lý do chấp nhận
-              <textarea
-                required
-                rows={2}
-                value={form.acceptanceRationale}
-                onChange={e => set('acceptanceRationale', e.target.value)}
-              />
-            </label>
-          )}
-          {error && <div className="risk-form-error wide">{error}</div>}
-        </div>
-        <div className="modal-actions">
-          <button type="button" className="btn secondary" onClick={onClose}>
-            Hủy
-          </button>
-          <button className="btn primary" disabled={saving}>
-            <Plus size={16} />
-            {saving ? 'Đang lưu…' : 'Ghi nhận rủi ro'}
-          </button>
-        </div>
-      </form>
-    </div>
-  )
-}
-
-function RiskDetail({
-  risk,
-  operators,
-  criteria,
-  onClose,
-  addControl,
-  addTreatment,
-  completeTreatment,
-  reviewRisk,
-}: {
-  risk: Risk
-  operators: Lookup[]
-  criteria?: Criteria
-  onClose: () => void
-  addControl: (id: string, body: any) => Promise<void>
-  addTreatment: (id: string, body: any) => Promise<void>
-  completeTreatment: (id: string, treatment: Treatment) => Promise<void>
-  reviewRisk: (id: string, decision: 'ACCEPT_RESIDUAL' | 'CLOSE', note: string) => Promise<void>
-}) {
-  const [control, setControl] = useState({ controlCode: '', title: '', framework: 'ISO/IEC 27001', status: 'PLANNED' }),
-    [treatment, setTreatment] = useState({ title: '', assigneeId: operators[0]?.id || '', dueDate: '' }),
-    [reviewNote, setReviewNote] = useState(''),
-    [message, setMessage] = useState('')
-  const residualRule = risk.residualLevel
-    ? criteria?.acceptanceCriteria.find(item => item.level === risk.residualLevel)
-    : undefined
-  const decided = risk.status === 'ACCEPTED' || risk.status === 'CLOSED'
-  // The API is the authority on all three conditions; mirroring them here only keeps the button from
-  // offering an action that is certain to be refused.
-  const canAccept = Boolean(residualRule?.acceptable && risk.residualLevel && risk.acceptanceRationale)
-  const submitReview = async (decision: 'ACCEPT_RESIDUAL' | 'CLOSE') => {
-    try {
-      await reviewRisk(risk.id, decision, reviewNote)
-      setReviewNote('')
-      setMessage(decision === 'ACCEPT_RESIDUAL' ? 'Đã ghi nhận chấp nhận rủi ro còn lại.' : 'Đã đóng hồ sơ rủi ro.')
-    } catch (error) {
-      setMessage(apiMessage(error))
-    }
-  }
-  const saveControl = async () => {
-    if (!control.title.trim()) return
-    try {
-      await addControl(risk.id, control)
-      setControl({ controlCode: '', title: '', framework: 'ISO/IEC 27001', status: 'PLANNED' })
-      setMessage('Đã bổ sung biện pháp kiểm soát.')
-    } catch (error) {
-      setMessage(apiMessage(error))
-    }
-  }
-  const saveTreatment = async () => {
-    if (!treatment.title.trim() || !treatment.assigneeId || !treatment.dueDate) return
-    try {
-      await addTreatment(risk.id, treatment)
-      setTreatment({ title: '', assigneeId: operators[0]?.id || '', dueDate: '' })
-      setMessage('Đã giao hành động xử lý.')
-    } catch (error) {
-      setMessage(apiMessage(error))
-    }
-  }
-  return (
-    <div className="risk-detail-backdrop" onMouseDown={event => event.target === event.currentTarget && onClose()}>
-      <aside className="risk-detail">
-        <header>
-          <div>
-            <span className={`risk-level ${risk.inherentLevel.toLowerCase()}`}>
-              {risk.inherentScore} · {levelLabels[risk.inherentLevel]}
-            </span>
-            <small>
-              {risk.riskNo} · {risk.assessment.assessmentNo}
-            </small>
-            <h2>{risk.title}</h2>
-            <p>
-              {risk.category} · Chủ sở hữu: {risk.owner.fullName}
-            </p>
-          </div>
-          <button className="icon-btn" onClick={onClose}>
-            <X size={20} />
-          </button>
-        </header>
-        <div className="risk-detail-body">
-          <section>
-            <h3>Kịch bản và phạm vi</h3>
-            <dl>
-              <div>
-                <dt>Trạng thái</dt>
-                <dd>{statusLabels[risk.status]}</dd>
-              </div>
-              <div>
-                <dt>Chiến lược</dt>
-                <dd>{strategyLabels[risk.treatmentStrategy]}</dd>
-              </div>
-              <div>
-                <dt>Hạn xử lý</dt>
-                <dd>{date(risk.dueDate)}</dd>
-              </div>
-              <div>
-                <dt>Rà soát tiếp theo</dt>
-                <dd>{date(risk.nextReviewAt)}</dd>
-              </div>
-            </dl>
-            <article>
-              <b>Kịch bản rủi ro</b>
-              <p>{risk.scenario}</p>
-            </article>
-            <article>
-              <b>Mối đe dọa</b>
-              <p>{risk.threat}</p>
-            </article>
-            <article>
-              <b>Điểm yếu / lỗ hổng</b>
-              <p>{risk.vulnerability}</p>
-            </article>
-            <article>
-              <b>Kiểm soát hiện có</b>
-              <p>{risk.existingControls || 'Chưa ghi nhận'}</p>
-            </article>
-            {risk.assets.length > 0 && (
-              <article>
-                <b>Tài sản liên quan</b>
-                {risk.assets.map(item => (
-                  <p key={item.asset.id}>
-                    {item.asset.assetTag} · {item.asset.name}
-                  </p>
-                ))}
-              </article>
-            )}
-          </section>
-          <section className="risk-score-detail">
-            <h3>Đánh giá rủi ro</h3>
-            <div>
-              <span>
-                <small>Vốn có</small>
-                <b className={risk.inherentLevel.toLowerCase()}>{risk.inherentScore}</b>
-                <em>
-                  Xác suất {risk.likelihood} × Ảnh hưởng {risk.impact}
-                </em>
-              </span>
-              <ChevronRight />
-              <span>
-                <small>Còn lại</small>
-                <b className={(risk.residualLevel || 'LOW').toLowerCase()}>{risk.residualScore || '—'}</b>
-                <em>
-                  {risk.residualScore
-                    ? `Xác suất ${risk.residualLikelihood} × Ảnh hưởng ${risk.residualImpact}`
-                    : 'Chưa đánh giá'}
-                </em>
-              </span>
-            </div>
-            <h3>Biện pháp kiểm soát</h3>
-            {risk.controls.map(item => (
-              <article key={item.id}>
-                <b>
-                  {item.controlCode && `${item.controlCode} · `}
-                  {item.title}
-                </b>
-                <span>
-                  {item.framework || 'Nội bộ'} · {item.status}
-                  {item.effectiveness !== undefined && ` · Hiệu lực ${item.effectiveness}%`}
-                </span>
-              </article>
-            ))}
-            <div className="risk-inline-form">
-              <input
-                value={control.controlCode}
-                onChange={e => setControl({ ...control, controlCode: e.target.value })}
-                placeholder="Mã kiểm soát"
-              />
-              <input
-                value={control.title}
-                onChange={e => setControl({ ...control, title: e.target.value })}
-                placeholder="Tên biện pháp kiểm soát"
-              />
-              <button className="btn secondary" onClick={() => void saveControl()}>
-                Thêm kiểm soát
-              </button>
-            </div>
-          </section>
-          <section>
-            <h3>Kế hoạch xử lý</h3>
-            {risk.treatments.map(item => (
-              <article className="risk-treatment" key={item.id}>
-                <div>
-                  <b>{item.title}</b>
-                  <span>
-                    {item.assignee.fullName} · Hạn {date(item.dueDate)}
-                  </span>
-                  <progress max="100" value={item.progress} />
-                </div>
-                <strong>{item.progress}%</strong>
-                {item.status !== 'COMPLETED' && (
-                  <button className="btn secondary" onClick={() => void completeTreatment(risk.id, item)}>
-                    Hoàn tất
-                  </button>
-                )}
-              </article>
-            ))}
-            <div className="risk-treatment-form">
-              <input
-                value={treatment.title}
-                onChange={e => setTreatment({ ...treatment, title: e.target.value })}
-                placeholder="Hành động giảm thiểu / xử lý"
-              />
-              <select
-                value={treatment.assigneeId}
-                onChange={e => setTreatment({ ...treatment, assigneeId: e.target.value })}
-              >
-                <option value="">Chọn người xử lý</option>
-                {operators.map(item => (
-                  <option value={item.id} key={item.id}>
-                    {item.fullName}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="date"
-                value={treatment.dueDate}
-                onChange={e => setTreatment({ ...treatment, dueDate: e.target.value })}
-              />
-              <button className="btn primary" onClick={() => void saveTreatment()}>
-                <Plus size={15} />
-                Giao xử lý
-              </button>
-            </div>
-            {message && <p className="risk-detail-message">{message}</p>}
-          </section>
-          <section className="risk-acceptance">
-            <h3>Chấp nhận rủi ro còn lại</h3>
-            {!residualRule ? (
-              <p className="risk-acceptance-note">
-                Chưa chấm điểm rủi ro còn lại. Phải có mức rủi ro còn lại trước khi trình phê duyệt theo ISO/IEC 27001
-                §8.3.
-              </p>
-            ) : (
-              <>
-                <p className="risk-acceptance-note">
-                  Mức còn lại{' '}
-                  <span className={`risk-level ${residualRule.level.toLowerCase()}`}>{residualRule.label}</span> · thẩm
-                  quyền: {residualRule.approver} · rà soát mỗi {residualRule.reviewMonths} tháng.
-                </p>
-                <p className="risk-acceptance-rule">{residualRule.rule}</p>
-              </>
-            )}
-            {decided ? (
-              <p className="risk-acceptance-note">
-                Hồ sơ đã ở trạng thái {statusLabels[risk.status]}, không cần quyết định thêm.
-              </p>
-            ) : (
-              <>
-                <textarea
-                  rows={2}
-                  value={reviewNote}
-                  onChange={e => setReviewNote(e.target.value)}
-                  placeholder="Căn cứ phê duyệt: biện pháp đã áp dụng, lý do chấp nhận hoặc lý do đóng hồ sơ"
-                />
-                <div className="risk-acceptance-actions">
-                  <button
-                    className="btn primary"
-                    disabled={!canAccept || !reviewNote.trim()}
-                    title={
-                      residualRule && !residualRule.acceptable
-                        ? residualRule.rule
-                        : !risk.acceptanceRationale
-                          ? 'Cần ghi lý do chấp nhận trong hồ sơ rủi ro trước'
-                          : undefined
-                    }
-                    onClick={() => void submitReview('ACCEPT_RESIDUAL')}
-                  >
-                    <Check size={15} />
-                    Chấp nhận rủi ro còn lại
-                  </button>
-                  <button
-                    className="btn secondary"
-                    disabled={!reviewNote.trim()}
-                    onClick={() => void submitReview('CLOSE')}
-                  >
-                    Đóng hồ sơ
-                  </button>
-                </div>
-                <small className="risk-acceptance-note">
-                  Chủ sở hữu rủi ro không được tự phê duyệt. Quyết định được ghi vào nhật ký kiểm toán.
-                </small>
-              </>
-            )}
-          </section>
-        </div>
-      </aside>
     </div>
   )
 }

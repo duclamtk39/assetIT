@@ -11,7 +11,9 @@ import {
   IsUUID,
   Max,
   MaxLength,
+  Matches,
   Min,
+  ValidateIf,
 } from 'class-validator'
 import {
   RiskAssessmentStatus,
@@ -57,10 +59,11 @@ export class ListRisksQuery {
 }
 
 export class CreateRiskAssessmentDto {
-  @IsString() @IsNotEmpty() @MaxLength(250) title!: string
+  @IsString() @IsNotEmpty() @Matches(/\S/) @MaxLength(250) title!: string
   @IsOptional() @IsString() @MaxLength(10000) description?: string
-  @IsString() @IsNotEmpty() @MaxLength(20000) scope!: string
-  @IsOptional() @IsString() @MaxLength(80) methodology = 'ISO_27005_NIST_800_30'
+  @IsString() @IsNotEmpty() @Matches(/\S/) @MaxLength(20000) scope!: string
+  @ValidateIf((_, value) => value !== undefined) @IsString() @IsNotEmpty() @Matches(/\S/) @MaxLength(80) methodology =
+    'ISO_27005_NIST_800_30'
   @IsUUID() ownerId!: string
   @IsOptional() @IsUUID() approverId?: string
   @IsOptional() @IsUUID() departmentId?: string
@@ -69,72 +72,137 @@ export class CreateRiskAssessmentDto {
   @IsOptional() @IsDateString() nextReviewAt?: string
 }
 
+export class UpdateRiskAssessmentDto {
+  @ValidateIf((_, value) => value !== undefined) @IsString() @IsNotEmpty() @Matches(/\S/) @MaxLength(250) title?: string
+  @IsOptional() @IsString() @MaxLength(10000) description?: string | null
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/\S/)
+  @MaxLength(20000)
+  scope?: string
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/\S/)
+  @MaxLength(80)
+  methodology?: string
+  @ValidateIf((_, value) => value !== undefined) @IsUUID() ownerId?: string
+  @IsOptional() @IsUUID() approverId?: string | null
+  @IsOptional() @IsUUID() departmentId?: string | null
+  @ValidateIf((_, value) => value !== undefined) @IsDateString({ strict: true }) startDate?: string
+  @IsOptional() @IsDateString({ strict: true }) targetDate?: string | null
+  @IsOptional() @IsDateString({ strict: true }) nextReviewAt?: string | null
+}
+
 export class CreateRiskItemDto {
-  @IsString() @IsNotEmpty() @MaxLength(250) title!: string
-  @IsString() @IsNotEmpty() @MaxLength(100) category!: string
-  @IsString() @IsNotEmpty() @MaxLength(10000) scenario!: string
-  @IsString() @IsNotEmpty() @MaxLength(10000) threat!: string
-  @IsString() @IsNotEmpty() @MaxLength(10000) vulnerability!: string
+  @IsString() @IsNotEmpty() @Matches(/\S/) @MaxLength(250) title!: string
+  @IsString() @IsNotEmpty() @Matches(/\S/) @MaxLength(100) category!: string
+  @IsString() @IsNotEmpty() @Matches(/\S/) @MaxLength(10000) scenario!: string
+  @IsString() @IsNotEmpty() @Matches(/\S/) @MaxLength(10000) threat!: string
+  @IsString() @IsNotEmpty() @Matches(/\S/) @MaxLength(10000) vulnerability!: string
   @IsOptional() @IsString() @MaxLength(10000) existingControls?: string
-  @IsOptional() @IsEnum(RiskSource) source: RiskSource = RiskSource.MANUAL
+  @ValidateIf((_, value) => value !== undefined) @IsEnum(RiskSource) source: RiskSource = RiskSource.MANUAL
   @Type(() => Number) @IsInt() @Min(1) @Max(5) likelihood!: number
   @Type(() => Number) @IsInt() @Min(1) @Max(5) impact!: number
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(5) residualLikelihood?: number
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(5) residualImpact?: number
-  @IsOptional() @IsEnum(RiskTreatmentStrategy) treatmentStrategy: RiskTreatmentStrategy = RiskTreatmentStrategy.MITIGATE
+  @ValidateIf((_, value) => value !== undefined)
+  @IsEnum(RiskTreatmentStrategy)
+  treatmentStrategy: RiskTreatmentStrategy = RiskTreatmentStrategy.MITIGATE
   @IsOptional() @IsString() @MaxLength(10000) acceptanceRationale?: string
   @IsUUID() ownerId!: string
   @IsOptional() @IsUUID() departmentId?: string
   @IsOptional() @IsDateString() dueDate?: string
   @IsOptional() @IsDateString() nextReviewAt?: string
-  @IsOptional() @IsArray() @IsUUID('4', { each: true }) assetIds: string[] = []
-  @IsOptional() @IsArray() @IsUUID('4', { each: true }) incidentIds: string[] = []
+  @ValidateIf((_, value) => value !== undefined) @IsArray() @IsUUID('4', { each: true }) assetIds: string[] = []
+  @ValidateIf((_, value) => value !== undefined) @IsArray() @IsUUID('4', { each: true }) incidentIds: string[] = []
 }
 
 export class UpdateRiskItemDto {
-  @IsOptional() @IsString() @IsNotEmpty() @MaxLength(250) title?: string
-  @IsOptional() @IsString() @IsNotEmpty() @MaxLength(100) category?: string
-  @IsOptional() @IsString() @MaxLength(10000) scenario?: string
-  @IsOptional() @IsString() @MaxLength(10000) threat?: string
-  @IsOptional() @IsString() @MaxLength(10000) vulnerability?: string
-  @IsOptional() @IsString() @MaxLength(10000) existingControls?: string
-  @IsOptional() @IsEnum(RiskItemStatus) status?: RiskItemStatus
-  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(5) likelihood?: number
-  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(5) impact?: number
-  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(5) residualLikelihood?: number
-  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(5) residualImpact?: number
-  @IsOptional() @IsEnum(RiskTreatmentStrategy) treatmentStrategy?: RiskTreatmentStrategy
-  @IsOptional() @IsString() @MaxLength(10000) acceptanceRationale?: string
-  @IsOptional() @IsUUID() ownerId?: string
-  @IsOptional() @IsUUID() departmentId?: string
-  @IsOptional() @IsDateString() dueDate?: string
-  @IsOptional() @IsDateString() nextReviewAt?: string
+  @ValidateIf((_, value) => value !== undefined) @IsString() @IsNotEmpty() @Matches(/\S/) @MaxLength(250) title?: string
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/\S/)
+  @MaxLength(100)
+  category?: string
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/\S/)
+  @MaxLength(10000)
+  scenario?: string
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/\S/)
+  @MaxLength(10000)
+  threat?: string
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/\S/)
+  @MaxLength(10000)
+  vulnerability?: string
+  @IsOptional() @IsString() @MaxLength(10000) existingControls?: string | null
+  @ValidateIf((_, value) => value !== undefined) @IsEnum(RiskSource) source?: RiskSource
+  @ValidateIf((_, value) => value !== undefined) @IsEnum(RiskItemStatus) status?: RiskItemStatus
+  @ValidateIf((_, value) => value !== undefined) @Type(() => Number) @IsInt() @Min(1) @Max(5) likelihood?: number
+  @ValidateIf((_, value) => value !== undefined) @Type(() => Number) @IsInt() @Min(1) @Max(5) impact?: number
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(5) residualLikelihood?: number | null
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(5) residualImpact?: number | null
+  @ValidateIf((_, value) => value !== undefined)
+  @IsEnum(RiskTreatmentStrategy)
+  treatmentStrategy?: RiskTreatmentStrategy
+  @IsOptional() @IsString() @MaxLength(10000) acceptanceRationale?: string | null
+  @ValidateIf((_, value) => value !== undefined) @IsUUID() ownerId?: string
+  @IsOptional() @IsUUID() departmentId?: string | null
+  @IsOptional() @IsDateString({ strict: true }) dueDate?: string | null
+  @IsOptional() @IsDateString({ strict: true }) nextReviewAt?: string | null
+  @ValidateIf((_, value) => value !== undefined) @IsArray() @IsUUID('4', { each: true }) assetIds?: string[]
+  @ValidateIf((_, value) => value !== undefined) @IsArray() @IsUUID('4', { each: true }) incidentIds?: string[]
 }
 
 export class CreateRiskControlDto {
   @IsOptional() @IsString() @MaxLength(80) controlCode?: string
-  @IsString() @IsNotEmpty() @MaxLength(250) title!: string
+  @IsString() @IsNotEmpty() @Matches(/\S/) @MaxLength(250) title!: string
   @IsOptional() @IsString() @MaxLength(10000) description?: string
   @IsOptional() @IsString() @MaxLength(100) framework?: string
-  @IsOptional() @IsEnum(RiskControlStatus) status: RiskControlStatus = RiskControlStatus.PLANNED
+  @ValidateIf((_, value) => value !== undefined) @IsEnum(RiskControlStatus) status: RiskControlStatus =
+    RiskControlStatus.PLANNED
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(100) effectiveness?: number
   @IsOptional() @IsString() @MaxLength(10000) evidence?: string
 }
 
+export class UpdateRiskControlDto {
+  @IsOptional() @IsString() @MaxLength(80) controlCode?: string | null
+  @ValidateIf((_, value) => value !== undefined) @IsString() @IsNotEmpty() @Matches(/\S/) @MaxLength(250) title?: string
+  @IsOptional() @IsString() @MaxLength(10000) description?: string | null
+  @IsOptional() @IsString() @MaxLength(100) framework?: string | null
+  @ValidateIf((_, value) => value !== undefined) @IsEnum(RiskControlStatus) status?: RiskControlStatus
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(100) effectiveness?: number | null
+  @IsOptional() @IsString() @MaxLength(10000) evidence?: string | null
+}
+
 export class CreateRiskTreatmentDto {
-  @IsString() @IsNotEmpty() @MaxLength(250) title!: string
+  @IsString() @IsNotEmpty() @Matches(/\S/) @MaxLength(250) title!: string
   @IsOptional() @IsString() @MaxLength(10000) description?: string
   @IsUUID() assigneeId!: string
   @IsDateString() dueDate!: string
 }
 
 export class UpdateRiskTreatmentDto {
-  @IsOptional() @IsEnum(RiskTreatmentStatus) status?: RiskTreatmentStatus
-  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(100) progress?: number
-  @IsOptional() @IsString() @MaxLength(10000) outcome?: string
+  @ValidateIf((_, value) => value !== undefined) @IsString() @IsNotEmpty() @Matches(/\S/) @MaxLength(250) title?: string
+  @IsOptional() @IsString() @MaxLength(10000) description?: string | null
+  @ValidateIf((_, value) => value !== undefined) @IsUUID() assigneeId?: string
+  @ValidateIf((_, value) => value !== undefined) @IsDateString({ strict: true }) dueDate?: string
+  @ValidateIf((_, value) => value !== undefined) @IsEnum(RiskTreatmentStatus) status?: RiskTreatmentStatus
+  @ValidateIf((_, value) => value !== undefined) @Type(() => Number) @IsInt() @Min(0) @Max(100) progress?: number
+  @IsOptional() @IsString() @MaxLength(10000) outcome?: string | null
 }
 
 export class ReviewRiskDto {
   @IsEnum(RiskReviewDecision) decision!: RiskReviewDecision
-  @IsString() @IsNotEmpty() @MaxLength(10000) note!: string
+  @IsString() @IsNotEmpty() @Matches(/\S/) @MaxLength(10000) note!: string
 }

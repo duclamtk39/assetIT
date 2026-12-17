@@ -5,6 +5,13 @@ export type SoaStatus = 'DRAFT' | 'ISSUED' | 'SUPERSEDED'
 export type DocumentType = 'POLICY' | 'PROCEDURE' | 'REGULATION' | 'GUIDELINE' | 'FORM' | 'RECORD'
 export type DocumentStatus = 'DRAFT' | 'ISSUED' | 'SUPERSEDED' | 'WITHDRAWN'
 
+export interface RecordPermissions {
+  canEdit: boolean
+  canDelete: boolean
+  editReason?: string
+  deleteReason?: string
+}
+
 export interface Lookup {
   id: string
   fullName?: string
@@ -13,17 +20,84 @@ export interface Lookup {
   complianceAccess?: boolean
 }
 
-export interface EvidenceSource {
+export type EvidenceModuleKey =
+  'assets' | 'assignments' | 'barcode' | 'vendors' | 'maintenance' | 'settings' | 'audit' | 'disposals' | 'discovery'
+export interface EvidenceSourceInput {
+  moduleKey: EvidenceModuleKey
+  description: string
+}
+export interface EvidenceSource extends Omit<EvidenceSourceInput, 'moduleKey'> {
+  moduleKey: string
   module: string
   route: string
   description: string
 }
+export interface EvidenceDetail {
+  control: ControlMetadata & { evidenceSource: EvidenceSource | null }
+  modules: Array<Omit<EvidenceSource, 'description'>>
+  permissions: { canEditSource: boolean; editSourceReason?: string; canManageDocuments: boolean }
+  documents: {
+    data: Array<
+      Pick<ComplianceDocument, 'id' | 'documentCode' | 'title' | 'status'> & {
+        fileCount: number
+        permissions: RecordPermissions
+      }
+    >
+    total: number
+    page: number
+    limit: number
+  }
+}
 
-export interface ControlSummary {
+export interface ControlMetadata {
+  id: string
   code: string
   theme: AnnexTheme
   title: string
   titleVi: string
+  sortOrder: number
+  revision: number
+}
+
+export interface CreateControlPayload {
+  code: string
+  theme: AnnexTheme
+  title: string
+  titleVi: string
+}
+
+export interface UpdateControlPayload {
+  expectedRevision: number
+  evidenceSource?: EvidenceSourceInput | null
+  theme?: AnnexTheme
+  title?: string
+  titleVi?: string
+}
+
+export interface ControlReferences {
+  soaEntries: number
+  soaSnapshots: number
+  documents: number
+  riskControls: number
+  total: number
+}
+
+export interface ControlDetail extends ControlMetadata {
+  references: ControlReferences
+  permissions: RecordPermissions
+  evidenceSource: EvidenceSource | null
+}
+
+interface CatalogueSnapshotBase {
+  provenance: { source: 'RUNTIME' | 'MIGRATION_STATIC_20261205'; capturedAt: string }
+  themes: Array<{ key: AnnexTheme; clause: string; name: string; nameVi: string }>
+}
+export type CatalogueControl = ControlMetadata & { evidenceSource: EvidenceSource | null }
+export type CatalogueSnapshot =
+  | (CatalogueSnapshotBase & { version: 1; controls: ControlMetadata[] })
+  | (CatalogueSnapshotBase & { version: 2; controls: CatalogueControl[] })
+
+export interface ControlSummary extends ControlDetail {
   decision: SoaDecision | null
   justification: string | null
   implementation: Implementation | null
@@ -36,6 +110,7 @@ export interface Catalogue {
   themes: Array<{ key: AnnexTheme; clause: string; name: string; nameVi: string }>
   soa: { id: string; version: string; issuedAt: string | null; status: SoaStatus } | null
   controls: ControlSummary[]
+  permissions?: { canCreate: boolean; createReason?: string }
 }
 
 export interface SoaEntry {
@@ -58,17 +133,18 @@ export interface SoaVersion {
   approver?: Lookup | null
   creator?: Lookup
   _count?: { entries: number }
+  catalogueSnapshot?: CatalogueSnapshot | null
+  permissions?: RecordPermissions
 }
 
 export interface SoaDetail extends SoaVersion {
-  entries: Array<{
-    code: string
-    theme: AnnexTheme
-    title: string
-    titleVi: string
-    entry: SoaEntry | null
-    evidenceSource: EvidenceSource | null
-  }>
+  themes: CatalogueSnapshot['themes']
+  entries: Array<
+    ControlMetadata & {
+      entry: SoaEntry | null
+      evidenceSource?: EvidenceSource | null
+    }
+  >
 }
 
 export interface DocumentFile {
@@ -93,10 +169,18 @@ export interface ComplianceDocument {
   effectiveFrom: string | null
   nextReviewAt: string | null
   approvedAt: string | null
+  ownerId?: string
+  departmentId?: string | null
   owner: Lookup
+  permissions?: RecordPermissions
   approver?: Lookup | null
   department?: { id: string; name: string } | null
   controls: Array<{ controlCode: string }>
+  controlLinksRevision: number
+  controlMetadata?: Array<
+    ControlMetadata & { evidenceSource?: EvidenceSource | null; evidenceSourceUnavailable?: string }
+  >
+  catalogueSnapshot?: CatalogueSnapshot | null
   files: DocumentFile[]
 }
 
@@ -105,7 +189,14 @@ export interface ComplianceSummary {
   documentsIssued: number
   documentsByStatus: Array<{ label: string; count: number }>
   reviewDue: number
-  soa: { version: string; issuedAt: string | null; applicable: number; excluded: number; implemented: number } | null
+  soa: {
+    version: string
+    issuedAt: string | null
+    totalControls: number
+    applicable: number
+    excluded: number
+    implemented: number
+  } | null
   linkedEvidence: number
 }
 

@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   Res,
@@ -17,16 +18,22 @@ import { FileInterceptor } from '@nestjs/platform-express'
 import { ApiTags } from '@nestjs/swagger'
 import type { Request, Response } from 'express'
 import {
+  CreateControlDto,
+  UpdateControlDto,
+  DeleteControlQuery,
   CreateDocumentDto,
   CreateSoaVersionDto,
   IssueDocumentDto,
   IssueSoaDto,
+  ListControlEvidenceQuery,
   ListDocumentsQuery,
   UpdateDocumentDto,
   UpdateSoaEntryDto,
+  UpdateSoaVersionDto,
   WithdrawDocumentDto,
 } from './compliance.dto'
 import { ComplianceService } from './compliance.service'
+import { ControlCatalogueService } from './control-catalogue.service'
 import type { IncomingFile } from './document-storage'
 
 type AuthRequest = Request & {
@@ -38,7 +45,10 @@ const MAX_UPLOAD_BYTES = Number(process.env.COMPLIANCE_MAX_FILE_BYTES || 25 * 10
 @ApiTags('ISO compliance')
 @Controller('compliance')
 export class ComplianceController {
-  constructor(private readonly compliance: ComplianceService) {}
+  constructor(
+    private readonly compliance: ComplianceService,
+    private readonly catalogue: ControlCatalogueService,
+  ) {}
 
   @Get('summary') summary(@Req() req: AuthRequest) {
     return this.compliance.summary(req.authUser)
@@ -50,6 +60,51 @@ export class ComplianceController {
     return this.compliance.catalogue(req.authUser)
   }
 
+  @Get('controls/:id') getControl(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest) {
+    return this.catalogue.get(id, req.authUser)
+  }
+  @Post('controls') createControl(@Body() body: CreateControlDto, @Req() req: AuthRequest) {
+    return this.catalogue.create(body, req.authUser)
+  }
+  @Patch('controls/:id') updateControl(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: UpdateControlDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.catalogue.update(id, body, req.authUser)
+  }
+  @Delete('controls/:id') deleteControl(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: DeleteControlQuery,
+    @Req() req: AuthRequest,
+  ) {
+    return this.catalogue.delete(id, query.expectedRevision, req.authUser)
+  }
+
+  @Get('controls/:id/evidence') getControlEvidence(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: ListControlEvidenceQuery,
+    @Req() req: AuthRequest,
+  ) {
+    return this.compliance.getControlEvidence(id, query, req.authUser)
+  }
+
+  @Put('controls/:id/documents/:documentId') linkDocument(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('documentId', ParseUUIDPipe) documentId: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.compliance.setDocumentControlLink(id, documentId, true, req.authUser)
+  }
+
+  @Delete('controls/:id/documents/:documentId') unlinkDocument(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('documentId', ParseUUIDPipe) documentId: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.compliance.setDocumentControlLink(id, documentId, false, req.authUser)
+  }
+
   @Get('soa') listSoa(@Req() req: AuthRequest) {
     return this.compliance.listSoaVersions(req.authUser)
   }
@@ -58,6 +113,23 @@ export class ComplianceController {
   }
   @Get('soa/:id') getSoa(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest) {
     return this.compliance.getSoaVersion(id, req.authUser)
+  }
+  @Patch('soa/:id') updateSoa(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: UpdateSoaVersionDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.compliance.updateSoaVersion(id, body, req.authUser)
+  }
+  @Delete('soa/:id') deleteSoa(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest) {
+    return this.compliance.deleteSoaVersion(id, req.authUser)
+  }
+  @Delete('soa/:id/entries/:code') removeSoaEntry(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('code') code: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.compliance.removeSoaEntry(id, code, req.authUser)
   }
   @Patch('soa/:id/entries/:code') updateSoaEntry(
     @Param('id', ParseUUIDPipe) id: string,
@@ -90,6 +162,9 @@ export class ComplianceController {
     @Req() req: AuthRequest,
   ) {
     return this.compliance.updateDocument(id, body, req.authUser)
+  }
+  @Delete('documents/:id') deleteDocument(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest) {
+    return this.compliance.deleteDocument(id, req.authUser)
   }
   @Post('documents/:id/issue') issueDocument(
     @Param('id', ParseUUIDPipe) id: string,

@@ -106,4 +106,5 @@ export interface AppUser {
   role: UserRole
   departmentScope: string[]
   mustChangePassword?: boolean
+  complianceAccess?: boolean
 }

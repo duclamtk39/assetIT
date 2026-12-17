@@ -103,8 +103,9 @@ export class DocumentStorage {
   async remove(storagePath: string) {
     try {
       await unlink(resolveWithin(this.root, storagePath))
-    } catch {
-      // A missing file must not block deleting the record that points at it.
+    } catch (error) {
+      // Missing bytes are harmless; other failures must reach the service's structured cleanup log.
+      if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'ENOENT') throw error
     }
   }
 }
